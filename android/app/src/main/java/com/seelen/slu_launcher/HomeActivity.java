@@ -65,6 +65,13 @@ public class HomeActivity extends SluNativeActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // Badges: the current counts, or a new connection if the system dropped it.
+        NotificationBadgeService.refresh(this);
+    }
+
+    @Override
     protected void onStop() {
         widgets.stop();
         super.onStop();
@@ -169,15 +176,10 @@ public class HomeActivity extends SluNativeActivity {
      * Android 11+, where supported), unless it's already allowed.
      */
     private void requestNotificationAccess() {
-        ComponentName service = new ComponentName(this, NotificationBadgeService.class);
-        String enabled = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-        if (enabled != null) {
-            for (String component : enabled.split(":")) {
-                if (service.equals(ComponentName.unflattenFromString(component))) {
-                    return;
-                }
-            }
+        if (NotificationBadgeService.isAccessGranted(this)) {
+            return;
         }
+        ComponentName service = new ComponentName(this, NotificationBadgeService.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Intent detail = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
             detail.putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, service.flattenToString());

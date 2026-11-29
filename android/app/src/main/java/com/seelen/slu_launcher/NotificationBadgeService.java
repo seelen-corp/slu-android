@@ -1,6 +1,9 @@
 package com.seelen.slu_launcher;
 
 import android.app.Notification;
+import android.content.ComponentName;
+import android.content.Context;
+import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
@@ -12,7 +15,8 @@ import java.util.Map;
  * Notification badges of the apps on Home. Bound by the system once the user
  * allows the launcher's notification access (Settings > Notification access,
  * see system-modules/badges.rs); it runs in the Home process. Counts the
- * notifications of each package and forwards them to Rust when they change.
+ * notifications of each package and forwards them to Rust when they change,
+ * and again each time Home comes back on screen ({@link #refresh}).
  */
 public class NotificationBadgeService extends NotificationListenerService {
     static {
@@ -24,17 +28,70 @@ public class NotificationBadgeService extends NotificationListenerService {
     /** Implemented in Rust (system-modules/badges.rs): notifications per package. */
     private static native void nativeOnBadgesChanged(String[] packages, int[] counts);
 
+    /** The instance the system has connected, if any. Android UI thread only. */
+    private static NotificationBadgeService connected;
+
     /** Last counts sent to Rust, so unchanged updates (e.g. progress) are not. */
     private Map<String, Integer> sent;
 
+    /** The user allowed the launcher's notification access. */
+    public static boolean isAccessGranted(Context context) {
+        ComponentName service = new ComponentName(context, NotificationBadgeService.class);
+        String enabled = Settings.Secure.getString(context.getContentResolver(), "enabled_notification_listeners");
+        if (enabled == null) {
+            return false;
+        }
+        for (String component : enabled.split(":")) {
+            if (service.equals(ComponentName.unflattenFromString(component))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Home is back on screen (Android UI thread): sends the current counts
+     * again, not only on change events. With the access allowed but no
+     * connection (the system doesn't always bind the service again after an
+     * update, a force stop or a crash), asks the system to bind it; the counts
+     * follow in {@link #onListenerConnected}.
+     */
+    public static void refresh(Context context) {
+        if (connected != null) {
+            connected.sent = null;
+            connected.update();
+            return;
+        }
+        if (!isAccessGranted(context)) {
+            return;
+        }
+        try {
+            requestRebind(new ComponentName(context, NotificationBadgeService.class));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "failed to rebind the notification listener", e);
+        }
+    }
+
     @Override
     public void onListenerConnected() {
+        connected = this;
         update();
     }
 
     @Override
     public void onListenerDisconnected() {
+        if (connected == this) {
+            connected = null;
+        }
         send(new HashMap<>());
+    }
+
+    @Override
+    public void onDestroy() {
+        if (connected == this) {
+            connected = null;
+        }
+        super.onDestroy();
     }
 
     @Override
