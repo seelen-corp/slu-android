@@ -370,9 +370,10 @@ thread_local! {
     static OPEN_FOLDER: Cell<Option<u32>> = const { Cell::new(None) };
     /// The icon shape alone (`AppsLayout.icon-shape`), by size and style.
     static ICON_SHAPE: RefCell<Option<(u32, config::IconStyle, slint::Image)>> = const { RefCell::new(None) };
-    /// Pictures of Home in the icon shape (`HomeActions.shaped-picture`), by id:
-    /// the last one asked.
-    static SHAPED_PICTURES: RefCell<HashMap<i32, ShapedPicture>> = Default::default();
+    /// Pictures of Home in the icon shape (`HomeActions.shaped-picture`), by
+    /// file name (unique per picked image; ids are reused after a removal): the
+    /// last one asked.
+    static SHAPED_PICTURES: RefCell<HashMap<String, ShapedPicture>> = Default::default();
     /// Decoded images of the pictures on Home, by file name.
     static PICTURES: RefCell<HashMap<String, slint::Image>> = Default::default();
     /// The config shown by the last `refresh`, for the checks the UI makes while
@@ -932,10 +933,10 @@ fn refresh(window: &MainWindow) -> Result<()> {
         })
     });
     SHAPED_PICTURES.with_borrow_mut(|pictures| {
-        pictures.retain(|id, (_, style, _)| {
+        pictures.retain(|file, (_, style, _)| {
             *style == config.icon_style()
                 && config.home.iter().any(
-                    |entry| matches!(&entry.content, HomeContent::Image(image) if image.id as i32 == *id),
+                    |entry| matches!(&entry.content, HomeContent::Image(image) if image.file == *file),
                 )
         })
     });
@@ -1291,6 +1292,10 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
         .ok();
     }));
     MAIN_WINDOW.with_borrow_mut(|main| *main = Some(window.as_weak()));
+    // Picked before this window existed (`nativeOnImagePicked`).
+    if slint::invoke_from_event_loop(add_picked_images).is_err() {
+        add_picked_images();
+    }
 
     // Reported by `NotificationBadgeService` (Java thread).
     let weak = window.as_weak();
@@ -1498,9 +1503,22 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
             return picture.source;
         }
         let size = (width.round() as i32, height.round() as i32);
-        let style = SHOWN_CONFIG.with_borrow(|config| config.icon_style());
+        let (style, file) = SHOWN_CONFIG.with_borrow(|config| {
+            let file = config.home.iter().find_map(|entry| match &entry.content {
+                HomeContent::Image(image) if image.id as i32 == picture.id => {
+                    Some(image.file.clone())
+                }
+                _ => None,
+            });
+            (config.icon_style(), file)
+        });
+        // No longer on Home (a stale copy of a removed one, e.g. the dragged
+        // image): not cached, or a new picture given its id would show it.
+        let Some(file) = file else {
+            return picture.source;
+        };
         SHAPED_PICTURES.with_borrow_mut(|pictures| {
-            if let Some((shaped_size, shaped_style, image)) = pictures.get(&picture.id)
+            if let Some((shaped_size, shaped_style, image)) = pictures.get(&file)
                 && *shaped_size == size
                 && *shaped_style == style
             {
@@ -1511,7 +1529,7 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
             };
             let shaped = icons::shape_picture(&source, width / height, style);
             let image = slint::Image::from_rgba8(shaped);
-            pictures.insert(picture.id, (size, style, image.clone()));
+            pictures.insert(file, (size, style, image.clone()));
             image
         })
     });
@@ -1713,16 +1731,38 @@ pub extern "system" fn Java_com_seelen_slu_1launcher_HomeActivity_nativeOnImageP
             return;
         }
     };
-    slint::invoke_from_event_loop(move || {
-        let Some(weak) = MAIN_WINDOW.with_borrow(|main| main.clone()) else {
-            return;
-        };
-        let (page, cell) = PICTURE_SLOT.take();
-        edit_home(&weak, "add picture", |config| {
-            config.add_image(&file, page, cell)
-        });
-    })
-    .ok();
+    PICKED_IMAGES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(file);
+    // Fails while the event loop isn't running yet: `run` adds it then.
+    slint::invoke_from_event_loop(add_picked_images).ok();
+}
+
+/// Images picked for Home (`nativeOnImagePicked`) not added yet. Kept until the
+/// main window exists: Android may recreate the launcher while the picker is
+/// open, and deliver the result before it's set up again.
+static PICKED_IMAGES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Puts the picked images (`PICKED_IMAGES`) on Home, once the main window exists.
+fn add_picked_images() {
+    let Some(weak) = MAIN_WINDOW.with_borrow(|main| main.clone()) else {
+        return;
+    };
+    let files = std::mem::take(
+        &mut *PICKED_IMAGES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    if files.is_empty() {
+        return;
+    }
+    let (page, cell) = PICTURE_SLOT.take();
+    edit_home(&weak, "add picture", |config| {
+        for file in &files {
+            config.add_image(file, page, cell);
+        }
+    });
 }
 
 #[cfg(target_os = "android")]
