@@ -24,7 +24,9 @@ unsafe impl Sync for AndroidCtx {}
 static CTX: OnceLock<AndroidCtx> = OnceLock::new();
 
 /// Must be called once from `android_main`, before any other function in
-/// this module or in `apps`/`activity`.
+/// this module or in `apps`/`activity`. One activity per process (the process
+/// ends with it, see `android_main`): a second call fails instead of leaving
+/// the context pointing at the old, destroyed activity.
 pub fn init(app: &AndroidApp) -> Result<()> {
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }?;
     let activity_obj = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
@@ -48,7 +50,7 @@ pub fn init(app: &AndroidApp) -> Result<()> {
         activity,
         class_loader,
     })
-    .ok();
+    .map_err(|_| "android_ctx already initialized by another activity of this process")?;
     Ok(())
 }
 

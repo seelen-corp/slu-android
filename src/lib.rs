@@ -1722,7 +1722,17 @@ fn android_main(app: slint::android::AndroidApp) {
 
     log::info!("Hello World from slu_launcher (pure Rust Android launcher skeleton)");
 
-    if let Err(err) = run(app) {
-        log::error!("fatal error in android_main: {err}");
+    match run(app) {
+        // The window's event loop ended: the activity was destroyed. A process
+        // can only host one activity: Slint can't set up its platform twice and
+        // `android_ctx` keeps this activity. If Android created another one in
+        // this process (recreation after a config change we don't handle,
+        // finish + relaunch...), it would come up blank and talk to the dead
+        // activity through JNI. Ending the process makes it start a fresh one.
+        Ok(()) => {
+            log::info!("activity destroyed, ending the process");
+            std::process::exit(0);
+        }
+        Err(err) => log::error!("fatal error in android_main: {err}"),
     }
 }

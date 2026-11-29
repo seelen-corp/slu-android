@@ -2,10 +2,15 @@ package com.seelen.slu_launcher;
 
 import android.app.NativeActivity;
 import android.graphics.Color;
+import android.media.AudioAttributes;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.provider.Settings;
 import android.view.Display;
-import android.view.HapticFeedbackConstants;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
@@ -84,11 +89,34 @@ public class SluNativeActivity extends NativeActivity {
     }
 
     /**
-     * Long-press haptic feedback. Goes through the View, so it follows the user's
-     * "touch feedback" setting and needs no permission. Called from any thread.
+     * Long-press haptic feedback. Uses the Vibrator directly (like Launcher3):
+     * View.performHapticFeedback on a NativeActivity's decor view is silently
+     * dropped on some devices. It still honours the user's "touch feedback"
+     * setting and, as a touch vibration (USAGE_TOUCH), the system's touch
+     * intensity. Needs the VIBRATE permission (normal, granted at install).
+     * Called from any thread (Vibrator is thread safe).
      */
+    @SuppressWarnings("deprecation")
     public void performLongPressHaptic() {
-        runOnUiThread(() -> getWindow().getDecorView()
-            .performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
+        if (Settings.System.getInt(getContentResolver(), Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) {
+            return;
+        }
+        Vibrator vibrator = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ? ((VibratorManager) getSystemService(VIBRATOR_MANAGER_SERVICE)).getDefaultVibrator()
+            : (Vibrator) getSystemService(VIBRATOR_SERVICE);
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            return;
+        }
+        VibrationEffect effect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            ? VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+            : VibrationEffect.createOneShot(20, VibrationEffect.DEFAULT_AMPLITUDE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH));
+        } else {
+            vibrator.vibrate(effect, new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
+        }
     }
 }

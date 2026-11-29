@@ -30,6 +30,12 @@
   -->
   <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
 
+  <!--
+    Haptic tick on long press / drag (SluNativeActivity.performLongPressHaptic,
+    see system-modules/system.rs). Normal permission, granted at install.
+  -->
+  <uses-permission android:name="android.permission.VIBRATE" />
+
   <application
     android:label="Seelen UI Launcher"
     android:icon="@mipmap/ic_launcher">
