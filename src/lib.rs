@@ -1469,15 +1469,27 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
         let result = result.and_then(|_| weak.upgrade().map_or(Ok(()), |window| refresh(&window)));
         log_error("remove picture", result);
     });
-    home.on_can_resize_picture(|picture, columns, rows| {
+    home.on_can_resize_picture(|picture, col, row, columns, rows| {
         SHOWN_CONFIG.with_borrow(|config| {
-            config.can_resize(&picture.key(), to_index(columns), to_index(rows))
+            config.can_resize(
+                &picture.key(),
+                to_index(col),
+                to_index(row),
+                to_index(columns),
+                to_index(rows),
+            )
         })
     });
     let weak = window.as_weak();
-    home.on_resize_picture(move |picture, columns, rows| {
+    home.on_resize_picture(move |picture, col, row, columns, rows| {
         edit_home(&weak, "resize picture", |config| {
-            config.resize(&picture.key(), to_index(columns), to_index(rows))
+            config.resize(
+                &picture.key(),
+                to_index(col),
+                to_index(row),
+                to_index(columns),
+                to_index(rows),
+            )
         });
     });
 

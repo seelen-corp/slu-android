@@ -54,10 +54,11 @@ export global HomeActions {
     callback add-picture(page: int, col: int, row: int);
     // Removes a picture from Home (and its copy of the image), or a widget.
     callback remove-picture(picture: PictureItem);
-    // Whether a picture or widget can cover `columns` x `rows` cells from its
-    // own: they fit in the grid and nothing else is on them.
-    pure callback can-resize-picture(picture: PictureItem, columns: int, rows: int) -> bool;
-    callback resize-picture(picture: PictureItem, columns: int, rows: int);
+    // Whether a picture or widget can cover `columns` x `rows` cells from cell
+    // (`col`, `row`) of its page (its new top-left cell): they fit in the grid
+    // and nothing else is on them.
+    pure callback can-resize-picture(picture: PictureItem, col: int, row: int, columns: int, rows: int) -> bool;
+    callback resize-picture(picture: PictureItem, col: int, row: int, columns: int, rows: int);
     // The image of a picture (not a widget) cropped to `width` x `height` and
     // in the icon shape, for the shapes the UI can't clip to (squircle).
     pure callback shaped-picture(picture: PictureItem, width: length, height: length) -> image;

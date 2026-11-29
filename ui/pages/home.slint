@@ -292,52 +292,82 @@ component HomeGrid inherits HomeLayoutBase {
         : HomeActions.can-move(root.drag-item, false, root.current-page, root.target-col, root.target-row));
 
     // Picture being resized (`Interaction.resizing-picture`) and the cells it
-    // covers meanwhile (only sizes Rust allows).
+    // covers meanwhile (only areas Rust allows): its top-left cell and span.
     property <HomeItem> resize-item;
+    property <int> resize-col: 0;
+    property <int> resize-row: 0;
     property <int> resize-cols: 1;
     property <int> resize-rows: 1;
     property <bool> resizing: Interaction.resizing-picture;
 
     function start-resize(item: HomeItem) {
         root.resize-item = item;
+        root.resize-col = item.col;
+        root.resize-row = item.row;
         root.resize-cols = item.picture.columns;
         root.resize-rows = item.picture.rows;
         Interaction.resizing-picture = true;
     }
 
-    // A handle was dragged to a window position: the size whose corner is
-    // nearest to it, if it's allowed; otherwise as much of it as is.
-    function resize-to(x: length, y: length, horizontal: bool, vertical: bool) {
-        let cols = !horizontal ? root.resize-cols
-            : clamp(round((x - root.pages-x - root.resize-item.col * root.cell-width) / Math.max(1px, root.cell-width)), 1, Math.max(1, root.columns - root.resize-item.col));
-        let rows = !vertical ? root.resize-rows
-            : clamp(round((y - root.pages-y - root.resize-item.row * (root.cell-height + root.row-gap) + root.row-gap) / Math.max(1px, root.cell-height + root.row-gap)), 1, Math.max(1, root.row-count - root.resize-item.row));
+    // A handle was dragged to a window position: the sides it moves (`left` /
+    // `right` / `top` / `bottom`) go to the grid lines nearest to it, keeping
+    // the opposite sides, if that's allowed; otherwise as much of it as is.
+    function resize-to(x: length, y: length, left: bool, right: bool, top: bool, bottom: bool) {
+        let row-step = Math.max(1px, root.cell-height + root.row-gap);
+        let right-col = root.resize-col + root.resize-cols;
+        let bottom-row = root.resize-row + root.resize-rows;
+        let col = !left ? root.resize-col
+            : clamp(round((x - root.pages-x) / Math.max(1px, root.cell-width)), 0, right-col - 1);
+        let cols = left ? right-col - col
+            : !right ? root.resize-cols
+            : clamp(round((x - root.pages-x - root.resize-col * root.cell-width) / Math.max(1px, root.cell-width)), 1, Math.max(1, root.columns - root.resize-col));
+        let row = !top ? root.resize-row
+            : clamp(round((y - root.pages-y) / row-step), 0, bottom-row - 1);
+        let rows = top ? bottom-row - row
+            : !bottom ? root.resize-rows
+            : clamp(round((y - root.pages-y - root.resize-row * row-step + root.row-gap) / row-step), 1, Math.max(1, root.row-count - root.resize-row));
         let picture = root.resize-item.picture;
-        if cols == root.resize-cols && rows == root.resize-rows {
+        let horizontal = col != root.resize-col || cols != root.resize-cols;
+        let vertical = row != root.resize-row || rows != root.resize-rows;
+        if !horizontal && !vertical {
             return;
         }
-        if HomeActions.can-resize-picture(picture, cols, rows) {
+        if HomeActions.can-resize-picture(picture, col, row, cols, rows) {
+            root.resize-col = col;
+            root.resize-row = row;
             root.resize-cols = cols;
             root.resize-rows = rows;
-        } else if cols != root.resize-cols && HomeActions.can-resize-picture(picture, cols, root.resize-rows) {
+        } else if horizontal && HomeActions.can-resize-picture(picture, col, root.resize-row, cols, root.resize-rows) {
+            root.resize-col = col;
             root.resize-cols = cols;
-        } else if rows != root.resize-rows && HomeActions.can-resize-picture(picture, root.resize-cols, rows) {
+        } else if vertical && HomeActions.can-resize-picture(picture, root.resize-col, row, root.resize-cols, rows) {
+            root.resize-row = row;
             root.resize-rows = rows;
         }
     }
 
-    // A handle was released: saves the size.
+    // A handle was released: saves the area.
     function commit-resize() {
-        if root.resize-cols != root.resize-item.picture.columns || root.resize-rows != root.resize-item.picture.rows {
-            HomeActions.resize-picture(root.resize-item.picture, root.resize-cols, root.resize-rows);
+        if root.resize-col != root.resize-item.col || root.resize-row != root.resize-item.row
+            || root.resize-cols != root.resize-item.picture.columns || root.resize-rows != root.resize-item.picture.rows {
+            HomeActions.resize-picture(root.resize-item.picture, root.resize-col, root.resize-row, root.resize-cols, root.resize-rows);
+            root.resize-item.col = root.resize-col;
+            root.resize-item.row = root.resize-row;
             root.resize-item.picture.columns = root.resize-cols;
             root.resize-item.picture.rows = root.resize-rows;
         }
     }
 
-    // Columns/rows a picture is drawn with: its own, or the resize in progress.
+    // Cell/columns/rows a picture is drawn with: its own, or the resize in
+    // progress.
     pure function is-resized(item: HomeItem) -> bool {
         return root.resizing && root.same-entry(item, root.resize-item);
+    }
+    pure function picture-col(item: HomeItem) -> int {
+        return root.is-resized(item) ? root.resize-col : item.col;
+    }
+    pure function picture-row(item: HomeItem) -> int {
+        return root.is-resized(item) ? root.resize-row : item.row;
     }
     pure function picture-cols(item: HomeItem) -> int {
         return root.is-resized(item) ? root.resize-cols : item.picture.columns;
@@ -507,8 +537,8 @@ component HomeGrid inherits HomeLayoutBase {
                 }
 
                 for item in root.pictures: HomePicture {
-                    x: item.page * pages-area.width + root.area-x(item.col);
-                    y: root.area-y(item.row);
+                    x: item.page * pages-area.width + root.area-x(root.picture-col(item));
+                    y: root.area-y(root.picture-row(item));
                     width: root.area-width(root.picture-cols(item));
                     height: root.area-height(root.picture-rows(item));
                     picture: item.picture;
@@ -645,15 +675,15 @@ component HomeGrid inherits HomeLayoutBase {
         apps: root.drag-item.folder.apps;
     }
 
-    // Resize mode: the picture's outline with handles on its right side, bottom
-    // side and corner. Tapping anywhere else leaves it.
+    // Resize mode: the picture's outline with handles on every side and
+    // corner. Tapping anywhere else leaves it.
     if root.resizing: TouchArea {
         clicked => { Interaction.resizing-picture = false; }
     }
 
     if root.resizing: Rectangle {
-        x: pages-area.x + root.area-x(root.resize-item.col);
-        y: pages-area.y + root.area-y(root.resize-item.row);
+        x: pages-area.x + root.area-x(root.resize-col);
+        y: pages-area.y + root.area-y(root.resize-row);
         width: root.area-width(root.resize-cols);
         height: root.area-height(root.resize-rows);
 
@@ -665,22 +695,54 @@ component HomeGrid inherits HomeLayoutBase {
             border-color: Tokens.system-accent-color;
         }
 
+        // Sides.
+        ResizeHandle {
+            x: - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            dragged(x, y) => { root.resize-to(x, y, true, false, false, false); }
+            released => { root.commit-resize(); }
+        }
         ResizeHandle {
             x: parent.width - self.width / 2;
             y: (parent.height - self.height) / 2;
-            dragged(x, y) => { root.resize-to(x, y, true, false); }
+            dragged(x, y) => { root.resize-to(x, y, false, true, false, false); }
+            released => { root.commit-resize(); }
+        }
+        ResizeHandle {
+            x: (parent.width - self.width) / 2;
+            y: - self.height / 2;
+            dragged(x, y) => { root.resize-to(x, y, false, false, true, false); }
             released => { root.commit-resize(); }
         }
         ResizeHandle {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height / 2;
-            dragged(x, y) => { root.resize-to(x, y, false, true); }
+            dragged(x, y) => { root.resize-to(x, y, false, false, false, true); }
+            released => { root.commit-resize(); }
+        }
+        // Corners.
+        ResizeHandle {
+            x: - self.width / 2;
+            y: - self.height / 2;
+            dragged(x, y) => { root.resize-to(x, y, true, false, true, false); }
+            released => { root.commit-resize(); }
+        }
+        ResizeHandle {
+            x: parent.width - self.width / 2;
+            y: - self.height / 2;
+            dragged(x, y) => { root.resize-to(x, y, false, true, true, false); }
+            released => { root.commit-resize(); }
+        }
+        ResizeHandle {
+            x: - self.width / 2;
+            y: parent.height - self.height / 2;
+            dragged(x, y) => { root.resize-to(x, y, true, false, false, true); }
             released => { root.commit-resize(); }
         }
         ResizeHandle {
             x: parent.width - self.width / 2;
             y: parent.height - self.height / 2;
-            dragged(x, y) => { root.resize-to(x, y, true, true); }
+            dragged(x, y) => { root.resize-to(x, y, false, true, false, true); }
             released => { root.commit-resize(); }
         }
     }

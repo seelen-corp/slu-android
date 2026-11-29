@@ -1323,31 +1323,48 @@ impl Config {
             .collect()
     }
 
-    /// An image or a widget can cover `columns` x `rows` cells from its slot:
-    /// they fit in the grid and no other entry is on them.
-    pub fn can_resize(&self, key: &EntryKey, columns: u32, rows: u32) -> bool {
-        let Some(index) = self.position(key) else {
-            return false;
-        };
+    /// The slot an image or a widget would have resized to `columns` x `rows`
+    /// cells from cell (`col`, `row`) of its page (its new top-left cell, so it
+    /// can grow or shrink on any side), if they fit in the grid and no other
+    /// entry is on them.
+    fn resized_slot(
+        &self,
+        key: &EntryKey,
+        col: u32,
+        row: u32,
+        columns: u32,
+        rows: u32,
+    ) -> Option<(usize, Slot)> {
+        let index = self.position(key)?;
         let entry = &self.home[index];
+        let Slot::Grid { page, .. } = entry.slot else {
+            return None;
+        };
+        let slot = Slot::Grid { page, row, col };
         let mut resized = entry.content.clone();
-        resized.set_span(columns, rows)
-            && self.fits(&resized, entry.slot)
+        let allowed = resized.set_span(columns, rows)
+            && self.fits(&resized, slot)
             && !self
                 .home
                 .iter()
                 .enumerate()
-                .any(|(i, other)| i != index && other.overlaps(entry.slot, (columns, rows)))
+                .any(|(i, other)| i != index && other.overlaps(slot, (columns, rows)));
+        allowed.then_some((index, slot))
     }
 
-    /// Makes an image or a widget cover `columns` x `rows` cells (see
-    /// `can_resize`).
-    pub fn resize(&mut self, key: &EntryKey, columns: u32, rows: u32) {
-        if !self.can_resize(key, columns, rows) {
-            return;
-        }
-        if let Some(index) = self.position(key) {
-            self.home[index].content.set_span(columns, rows);
+    /// An image or a widget can cover `columns` x `rows` cells from cell
+    /// (`col`, `row`) of its page (see `resized_slot`).
+    pub fn can_resize(&self, key: &EntryKey, col: u32, row: u32, columns: u32, rows: u32) -> bool {
+        self.resized_slot(key, col, row, columns, rows).is_some()
+    }
+
+    /// Makes an image or a widget cover `columns` x `rows` cells from cell
+    /// (`col`, `row`) of its page (see `can_resize`).
+    pub fn resize(&mut self, key: &EntryKey, col: u32, row: u32, columns: u32, rows: u32) {
+        if let Some((index, slot)) = self.resized_slot(key, col, row, columns, rows) {
+            let entry = &mut self.home[index];
+            entry.content.set_span(columns, rows);
+            entry.slot = slot;
         }
     }
 
@@ -2446,7 +2463,7 @@ mod tests {
     fn image_roundtrip_and_bad_files() {
         let mut config = Config::default();
         config.add_image("img-1.jpg", 0, Some(cell(0, 1, 1)));
-        config.resize(&EntryKey::Image(0), 2, 3);
+        config.resize(&EntryKey::Image(0), 1, 1, 2, 3);
         assert_eq!(image_at(&config, 0), (cell(0, 1, 1), (2, 3)));
         assert_eq!(Config::parse(&config.serialize()), config);
         let parsed = Config::parse("image=grid,0,0,0,0,1,1,../x\nimage=grid,0,0,0,1,1,1,\n");
@@ -2472,8 +2489,8 @@ mod tests {
         // Already there: nothing changes.
         config.add_widget(42, "com.example/.ClockWidget", (1, 1), 0, None);
         assert_eq!(config.widget_ids(), vec![42]);
-        assert!(config.can_resize(&EntryKey::Widget(42), 3, 1));
-        config.resize(&EntryKey::Widget(42), 3, 1);
+        assert!(config.can_resize(&EntryKey::Widget(42), 1, 1, 3, 1));
+        config.resize(&EntryKey::Widget(42), 1, 1, 3, 1);
         assert_eq!(widget_at(&config, 42), (cell(0, 1, 1), (3, 1)));
         assert_eq!(Config::parse(&config.serialize()), config);
         // Never in the dock, nothing goes into it, not in the list views.
@@ -2548,13 +2565,13 @@ mod tests {
         config.add_image("a.png", 0, None);
         config.add_to_home(app(1), all);
         // Image at (0,0,0), app at (0,0,1).
-        assert!(!config.can_resize(&EntryKey::Image(0), 2, 1));
-        assert!(config.can_resize(&EntryKey::Image(0), 1, 2));
-        assert!(!config.can_resize(&EntryKey::Image(0), 1, DEFAULT_HOME_ROWS + 1));
-        assert!(!config.can_resize(&EntryKey::Image(0), 0, 1));
-        config.resize(&EntryKey::Image(0), 2, 2);
+        assert!(!config.can_resize(&EntryKey::Image(0), 0, 0, 2, 1));
+        assert!(config.can_resize(&EntryKey::Image(0), 0, 0, 1, 2));
+        assert!(!config.can_resize(&EntryKey::Image(0), 0, 0, 1, DEFAULT_HOME_ROWS + 1));
+        assert!(!config.can_resize(&EntryKey::Image(0), 0, 0, 0, 1));
+        config.resize(&EntryKey::Image(0), 0, 0, 2, 2);
         assert_eq!(image_at(&config, 0).1, (1, 1));
-        config.resize(&EntryKey::Image(0), 1, 5);
+        config.resize(&EntryKey::Image(0), 0, 0, 1, 5);
         assert_eq!(image_at(&config, 0).1, (1, 5));
         // Its cells are taken: new apps go around it.
         config.add_to_home(app(2), all);
@@ -2562,10 +2579,27 @@ mod tests {
     }
 
     #[test]
+    fn image_resizes_from_its_top_left_side() {
+        let mut config = Config::default();
+        config.add_image("a.png", 0, Some(cell(0, 2, 2)));
+        config.add_to_home(app(1), all);
+        // Image at (0,2,2), app at (0,0,0).
+        // Grows up and left.
+        assert!(config.can_resize(&EntryKey::Image(0), 1, 1, 2, 2));
+        config.resize(&EntryKey::Image(0), 1, 1, 2, 2);
+        assert_eq!(image_at(&config, 0), (cell(0, 1, 1), (2, 2)));
+        // Not onto the app.
+        assert!(!config.can_resize(&EntryKey::Image(0), 0, 0, 3, 3));
+        // Shrinks from the top-left side.
+        config.resize(&EntryKey::Image(0), 2, 2, 1, 1);
+        assert_eq!(image_at(&config, 0), (cell(0, 2, 2), (1, 1)));
+    }
+
+    #[test]
     fn apps_dont_move_onto_images() {
         let mut config = Config::default();
         config.add_image("a.png", 0, None);
-        config.resize(&EntryKey::Image(0), 2, 2);
+        config.resize(&EntryKey::Image(0), 0, 0, 2, 2);
         config.add_to_home(app(1), all);
         // App at (0,0,2).
         assert!(!config.can_move(&key(1), cell(0, 1, 1)));
@@ -2579,7 +2613,7 @@ mod tests {
     fn moved_image_displaces_apps_into_its_old_cells() {
         let mut config = Config::default();
         config.add_image("a.png", 0, None);
-        config.resize(&EntryKey::Image(0), 2, 1);
+        config.resize(&EntryKey::Image(0), 0, 0, 2, 1);
         config.add_to_home(app(1), all);
         config.add_to_home(app(2), all);
         // Image (0,0,0)-(0,0,1), apps at (0,0,2) and (0,0,3).
