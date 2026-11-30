@@ -142,6 +142,31 @@ export enum BadgePosition {
     bottom-right,
 }
 
+// Settings > Animations > Home pages (`config::PageAnimation`): how the Home
+// grid pages change. Drawn with `PageTransition` (page-transition.slint).
+export enum PageAnimation {
+    // Side by side, following the finger.
+    slide,
+    // The pages cross-fade in place.
+    fade,
+    // The leaving page grows and fades out; the next one comes from smaller.
+    zoom,
+    // The next page slides over the current one, which shrinks and fades out.
+    cards,
+    // A card turning over on its vertical axis (180°) toward the swipe: the
+    // current page on its front, the next one on its back.
+    flip,
+    // Slide, squeezed against the edge they share (like the faces of a cube).
+    cube,
+    // The same cube seen from inside: the corner the pages share is the far
+    // one, what's near their outer side (closer) takes more of the view.
+    cube-inside,
+    // Slide, turning around the bottom of the page.
+    rotate,
+    // The page changes at once, without following the finger.
+    none,
+}
+
 // Settings > Support the project: the rewarded ad (`ads::RewardedState`).
 export enum RewardedState {
     idle,

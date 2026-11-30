@@ -140,6 +140,38 @@ impl From<config::SwipeDownAction> for SwipeDownAction {
     }
 }
 
+impl From<config::PageAnimation> for PageAnimation {
+    fn from(value: config::PageAnimation) -> Self {
+        match value {
+            config::PageAnimation::Slide => Self::Slide,
+            config::PageAnimation::Fade => Self::Fade,
+            config::PageAnimation::Zoom => Self::Zoom,
+            config::PageAnimation::Cards => Self::Cards,
+            config::PageAnimation::Flip => Self::Flip,
+            config::PageAnimation::Cube => Self::Cube,
+            config::PageAnimation::CubeInside => Self::CubeInside,
+            config::PageAnimation::Rotate => Self::Rotate,
+            config::PageAnimation::None => Self::None,
+        }
+    }
+}
+
+impl From<PageAnimation> for config::PageAnimation {
+    fn from(value: PageAnimation) -> Self {
+        match value {
+            PageAnimation::Slide => Self::Slide,
+            PageAnimation::Fade => Self::Fade,
+            PageAnimation::Zoom => Self::Zoom,
+            PageAnimation::Cards => Self::Cards,
+            PageAnimation::Flip => Self::Flip,
+            PageAnimation::Cube => Self::Cube,
+            PageAnimation::CubeInside => Self::CubeInside,
+            PageAnimation::Rotate => Self::Rotate,
+            PageAnimation::None => Self::None,
+        }
+    }
+}
+
 impl From<SwipeDownAction> for config::SwipeDownAction {
     fn from(value: SwipeDownAction) -> Self {
         match value {
@@ -967,6 +999,7 @@ fn refresh(window: &MainWindow) -> Result<()> {
     window.set_launcher_screens(config.launcher_screens.into());
     window.set_apps_view(config.apps_view.into());
     window.set_swipe_down_action(config.swipe_down.into());
+    window.set_page_animation(config.home_page_animation.into());
     window.set_home_columns(config.home_columns as i32);
     window.set_home_pages(config.home_pages() as i32);
     window.set_home_rows(config.home_rows as i32);
@@ -1073,6 +1106,7 @@ fn show_settings(window: &SettingsWindow, config: &config::Config) {
     window.set_launcher_screens(config.launcher_screens.into());
     window.set_apps_view(config.apps_view.into());
     window.set_swipe_down_action(config.swipe_down.into());
+    window.set_page_animation(config.home_page_animation.into());
     window.set_icon_shape(config.icon_shape.into());
     window.set_icon_corner_radius(config.icon_corner_radius as i32);
     window.set_legacy_icons(config.legacy_icons.into());
@@ -1170,6 +1204,12 @@ fn run_settings(locale: &str, on_resume: &ResumeHook) -> Result<()> {
     window.on_swipe_down_action_changed(move |value| {
         save_setting(&weak, "save swipe down action", |config| {
             config.swipe_down = value.into()
+        });
+    });
+    let weak = window.as_weak();
+    window.on_page_animation_changed(move |value| {
+        save_setting(&weak, "save home page animation", |config| {
+            config.home_page_animation = value.into()
         });
     });
     let weak = window.as_weak();

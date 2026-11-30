@@ -4,19 +4,20 @@ import { ConfigPage } from "pages/config.slint";
 import { FolderPage } from "pages/folder.slint";
 import { WidgetPickerPage } from "pages/widget-picker.slint";
 import { Tokens } from "tokens.slint";
-import { AppItem, AppGroup, FolderItem, HomeItem, PictureItem, WidgetProviderItem, LauncherScreens, AppsView, SwipeDownAction, IconShape, LegacyIcons, BadgePosition, RewardedState } from "types.slint";
+import { AppItem, AppGroup, FolderItem, HomeItem, PictureItem, WidgetProviderItem, LauncherScreens, AppsView, SwipeDownAction, PageAnimation, IconShape, LegacyIcons, BadgePosition, RewardedState } from "types.slint";
 import { HomeActions, Interaction, LauncherActions } from "app-actions.slint";
 
 export { I18n } from "i18n.slint";
 export { AppActions, HomeActions, LauncherActions } from "app-actions.slint";
 export { Tokens }
 export { AppsLayout } from "apps-layout.slint";
-export { AppItem, AppGroup, FolderItem, HomeItem, PictureItem, WidgetProviderItem, LauncherScreens, AppsView, SwipeDownAction, IconShape, LegacyIcons, BadgePosition, RewardedState }
+export { AppItem, AppGroup, FolderItem, HomeItem, PictureItem, WidgetProviderItem, LauncherScreens, AppsView, SwipeDownAction, PageAnimation, IconShape, LegacyIcons, BadgePosition, RewardedState }
 
 export component MainWindow inherits Window {
     in property <LauncherScreens> launcher-screens: LauncherScreens.apps-menu;
     in property <AppsView> apps-view: AppsView.list;
     in property <SwipeDownAction> swipe-down-action: SwipeDownAction.search;
+    in property <PageAnimation> page-animation: PageAnimation.slide;
     // Launchable apps shown in the Apps Menu (filtered by its search).
     in property <[AppItem]> apps: [];
     // The same apps grouped by letter (Settings > Group by letter, not
@@ -172,6 +173,7 @@ export component MainWindow inherits Window {
             open-folder(folder) => { root.show-folder(folder); }
             view: root.apps-view;
             swipe-down-action: root.swipe-down-action;
+            page-animation: root.page-animation;
             top-inset: root.safe-area-insets.top;
             bottom-inset: root.safe-area-insets.bottom;
             left-inset: root.safe-area-insets.left;
@@ -228,6 +230,7 @@ export component SettingsWindow inherits Window {
     in property <LauncherScreens> launcher-screens: LauncherScreens.apps-menu;
     in property <AppsView> apps-view: AppsView.list;
     in property <SwipeDownAction> swipe-down-action: SwipeDownAction.search;
+    in property <PageAnimation> page-animation: PageAnimation.slide;
     in property <IconShape> icon-shape: IconShape.system;
     in property <int> icon-corner-radius: 25;
     in property <LegacyIcons> legacy-icons: LegacyIcons.wrap;
@@ -250,6 +253,7 @@ export component SettingsWindow inherits Window {
     callback launcher-screens-changed(value: LauncherScreens);
     callback apps-view-changed(value: AppsView);
     callback swipe-down-action-changed(value: SwipeDownAction);
+    callback page-animation-changed(value: PageAnimation);
     callback icon-shape-changed(value: IconShape);
     callback icon-corner-radius-changed(value: int);
     callback legacy-icons-changed(value: LegacyIcons);
@@ -281,6 +285,7 @@ export component SettingsWindow inherits Window {
         launcher-screens: root.launcher-screens;
         apps-view: root.apps-view;
         swipe-down-action: root.swipe-down-action;
+        page-animation: root.page-animation;
         icon-shape: root.icon-shape;
         icon-corner-radius: root.icon-corner-radius;
         legacy-icons: root.legacy-icons;
@@ -297,6 +302,7 @@ export component SettingsWindow inherits Window {
         launcher-screens-changed(value) => { root.launcher-screens-changed(value); }
         apps-view-changed(value) => { root.apps-view-changed(value); }
         swipe-down-action-changed(value) => { root.swipe-down-action-changed(value); }
+        page-animation-changed(value) => { root.page-animation-changed(value); }
         icon-shape-changed(value) => { root.icon-shape-changed(value); }
         icon-corner-radius-changed(value) => { root.icon-corner-radius-changed(value); }
         legacy-icons-changed(value) => { root.legacy-icons-changed(value); }

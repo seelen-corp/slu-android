@@ -68,6 +68,53 @@ impl SwipeDownAction {
     }
 }
 
+/// Settings > Animations > Home pages: how the Home grid pages change (drawn by
+/// `ui/page-transition.slint`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PageAnimation {
+    #[default]
+    Slide,
+    Fade,
+    Zoom,
+    Cards,
+    Flip,
+    Cube,
+    CubeInside,
+    Rotate,
+    None,
+}
+
+impl PageAnimation {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Slide => "slide",
+            Self::Fade => "fade",
+            Self::Zoom => "zoom",
+            Self::Cards => "cards",
+            Self::Flip => "flip",
+            Self::Cube => "cube",
+            Self::CubeInside => "cube_inside",
+            Self::Rotate => "rotate",
+            Self::None => "none",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "slide" => Some(Self::Slide),
+            "fade" => Some(Self::Fade),
+            "zoom" => Some(Self::Zoom),
+            "cards" => Some(Self::Cards),
+            "flip" => Some(Self::Flip),
+            "cube" => Some(Self::Cube),
+            "cube_inside" => Some(Self::CubeInside),
+            "rotate" => Some(Self::Rotate),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
 /// How apps are shown, on Home and in the Apps Menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppsView {
@@ -512,6 +559,7 @@ pub struct Config {
     pub launcher_screens: LauncherScreens,
     pub apps_view: AppsView,
     pub swipe_down: SwipeDownAction,
+    pub home_page_animation: PageAnimation,
     pub icon_shape: IconShape,
     /// See `IconStyle::corner_radius`.
     pub icon_corner_radius: u32,
@@ -552,6 +600,7 @@ impl Default for Config {
             launcher_screens: LauncherScreens::default(),
             apps_view: AppsView::default(),
             swipe_down: SwipeDownAction::default(),
+            home_page_animation: PageAnimation::default(),
             icon_shape: IconShape::default(),
             icon_corner_radius: DEFAULT_ICON_CORNER_RADIUS,
             legacy_icons: LegacyIcons::default(),
@@ -1573,6 +1622,11 @@ impl Config {
                         config.swipe_down = action;
                     }
                 }
+                "home_page_animation" => {
+                    if let Some(animation) = PageAnimation::parse(value) {
+                        config.home_page_animation = animation;
+                    }
+                }
                 "icon_shape" => {
                     if let Some(shape) = IconShape::parse(value) {
                         config.icon_shape = shape;
@@ -1719,10 +1773,11 @@ impl Config {
 
     fn serialize(&self) -> String {
         let mut text = format!(
-            "launcher_screens={}\napps_view={}\nswipe_down={}\nicon_shape={}\nicon_corner_radius={}\nlegacy_icons={}\nhome_columns={}\nhome_rows={}\nitem_size_grid={}\nitem_size_list={}\nitem_size_text_list={}\napps_padding={}\nlabel_lines={}\nbadge_position={}\nadd_new_apps_to_home={}\ngroup_apps_by_letter={}\nhome_seeded={}\n",
+            "launcher_screens={}\napps_view={}\nswipe_down={}\nhome_page_animation={}\nicon_shape={}\nicon_corner_radius={}\nlegacy_icons={}\nhome_columns={}\nhome_rows={}\nitem_size_grid={}\nitem_size_list={}\nitem_size_text_list={}\napps_padding={}\nlabel_lines={}\nbadge_position={}\nadd_new_apps_to_home={}\ngroup_apps_by_letter={}\nhome_seeded={}\n",
             self.launcher_screens.as_str(),
             self.apps_view.as_str(),
             self.swipe_down.as_str(),
+            self.home_page_animation.as_str(),
             self.icon_shape.as_str(),
             self.icon_corner_radius,
             self.legacy_icons.as_str(),
@@ -1955,6 +2010,7 @@ mod tests {
         });
         config.home_rows = 9;
         config.swipe_down = SwipeDownAction::Notifications;
+        config.home_page_animation = PageAnimation::CubeInside;
         config.icon_shape = IconShape::Teardrop;
         config.icon_corner_radius = 0;
         config.legacy_icons = LegacyIcons::Original;

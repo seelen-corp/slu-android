@@ -1,0 +1,182 @@
+import { PageAnimation } from "types.slint";
+
+// How the elements of a page of a paged view (the Home grid) are drawn for an
+// animation (Settings > Animations), given the offset `d` of their page from
+// the shown position: `page - position`, 0 the page on screen, -1 the one just
+// left of it, +1 the one right of it, in between while changing pages or
+// following the finger. Pages at |d| >= 1 are always outside the view, so the
+// page on screen is the only one drawn at rest, untransformed.
+//
+// Each element of a page is transformed on its own (`x`, `scale-x`/`scale-y`,
+// `rotation`, `opacity`, around `origin-x`/`origin-y`), given its untransformed
+// position in the page (`left`, `top`) and `width`. A transform keeps an
+// element a rectangle (2D, no perspective), and it puts the edges of every
+// element where the same page point goes: elements of any size (an icon, a
+// widget several cells wide) stay in line with each other.
+//
+// Two pages are shown at once while changing: one at |d| = t, the other at
+// 1 - t. Every effect is continuous in `d` (it follows the finger) and fades
+// with `smooth` curves, so nothing pops in or out.
+export global PageTransition {
+    // Duration of a page change (control state change); none for `none`.
+    public pure function duration(animation: PageAnimation) -> duration {
+        return animation == PageAnimation.none ? 0ms : 300ms;
+    }
+
+    // The page follows the finger while swiping (all but `none`).
+    public pure function follows-finger(animation: PageAnimation) -> bool {
+        return animation != PageAnimation.none;
+    }
+
+    // Position of the element in the view (before its transform).
+    public pure function x(animation: PageAnimation, d: float, left: length, page-width: length) -> length {
+        if abs(d) < 1 && animation == PageAnimation.cube-inside {
+            return PageTransition.inside-cube-x(d, left, page-width);
+        }
+        return PageTransition.shift(animation, d, page-width) + left;
+    }
+
+    public pure function scale-x(animation: PageAnimation, d: float, left: length, width: length, page-width: length) -> float {
+        let t = PageTransition.clamped(d);
+        if animation == PageAnimation.cube-inside {
+            return width > 0 && t < 1
+                ? (PageTransition.inside-cube-x(d, left + width, page-width) - PageTransition.inside-cube-x(d, left, page-width)) / width
+                : 1 - t;
+        }
+        if animation == PageAnimation.cube {
+            // The two faces shown always fill the view.
+            return 1 - t;
+        }
+        if animation == PageAnimation.flip {
+            // Its width seen while turning on the vertical axis (0 edge-on, at
+            // |d| = 0.5), pulled back a little meanwhile (`depth`).
+            return abs(cos(t * 180deg)) * PageTransition.depth(t, 0.08);
+        }
+        return PageTransition.scale-y(animation, d);
+    }
+
+    public pure function scale-y(animation: PageAnimation, d: float) -> float {
+        let t = PageTransition.clamped(d);
+        if animation == PageAnimation.fade {
+            return 1 - 0.04 * PageTransition.smooth(t);
+        }
+        if animation == PageAnimation.zoom {
+            // Grows leaving to the left (d < 0), smaller coming from the right.
+            return 1 - 0.15 * Math.clamp(d, -1, 1);
+        }
+        if animation == PageAnimation.cards && d < 0 {
+            // The page below goes back.
+            return 1 - 0.12 * PageTransition.smooth(t);
+        }
+        if animation == PageAnimation.flip {
+            return PageTransition.depth(t, 0.08);
+        }
+        if animation == PageAnimation.cube {
+            // Seen from outside, the cube goes back a little turning.
+            return PageTransition.depth(t, 0.06);
+        }
+        if animation == PageAnimation.cube-inside {
+            // Seen from inside, the corner in view is farther than a face.
+            return PageTransition.depth(t, 0.08);
+        }
+        return 1;
+    }
+
+    public pure function rotation(animation: PageAnimation, d: float) -> angle {
+        return animation == PageAnimation.rotate ? Math.clamp(d, -1, 1) * 12deg : 0deg;
+    }
+
+    public pure function opacity(animation: PageAnimation, d: float) -> float {
+        let t = PageTransition.clamped(d);
+        if animation == PageAnimation.fade {
+            return 1 - PageTransition.smooth(t);
+        }
+        if animation == PageAnimation.zoom {
+            // Gone before the other page is fully in: they barely overlap.
+            return 1 - PageTransition.smooth(Math.min(1, t * 1.4));
+        }
+        if animation == PageAnimation.cards && d < 0 {
+            return 1 - PageTransition.smooth(Math.min(1, t * 1.6));
+        }
+        if animation == PageAnimation.flip {
+            // Only the face toward the viewer, fading as it turns edge-on.
+            return t < 0.5 ? PageTransition.smooth(abs(cos(t * 180deg))) : 0;
+        }
+        if animation == PageAnimation.cube || animation == PageAnimation.cube-inside {
+            // A face turning away gets darker (over the wallpaper: fainter).
+            return 1 - 0.6 * PageTransition.smooth(t);
+        }
+        if animation == PageAnimation.rotate {
+            return 1 - 0.5 * PageTransition.smooth(t);
+        }
+        return 1;
+    }
+
+    // Center of the element's transform, in its own coordinates.
+    public pure function origin-x(animation: PageAnimation, d: float, left: length, page-width: length) -> length {
+        if animation == PageAnimation.cube-inside {
+            // `x` already is where its left edge goes.
+            return 0;
+        }
+        if animation == PageAnimation.cube {
+            // The edge shared with the page on screen.
+            return (d < 0 ? page-width : 0) - left;
+        }
+        return page-width / 2 - left;
+    }
+
+    public pure function origin-y(animation: PageAnimation, top: length, page-height: length) -> length {
+        // Rotate: around a point below the page, a wide arc.
+        return (animation == PageAnimation.rotate ? page-height * 1.5 : page-height / 2) - top;
+    }
+
+    // Horizontal position of the whole page in the view.
+    pure function shift(animation: PageAnimation, d: float, width: length) -> length {
+        if abs(d) >= 1 {
+            return d * width;
+        }
+        if animation == PageAnimation.fade {
+            // A short move toward the swipe: tells the direction.
+            return d * width * 0.15;
+        }
+        if animation == PageAnimation.zoom || animation == PageAnimation.flip {
+            return 0;
+        }
+        if animation == PageAnimation.cards && d < 0 {
+            return 0;
+        }
+        return d * width;
+    }
+
+    // Cube seen from inside: where page point `x` is in the view. The face
+    // fills its part of the view ((1 - t) of it, against the shared corner, as
+    // `cube`), but not evenly: what's near its outer side (closer to the
+    // viewer) takes more of it, what's near the corner (farther) less, most in
+    // the middle of the turn. Both edges of every element use this same
+    // mapping, so elements stay in line whatever their size.
+    pure function inside-cube-x(d: float, x: length, page-width: length) -> length {
+        let t = PageTransition.clamped(d);
+        let bulge = 0.6 * sin(t * 180deg);
+        let face = (1 - t) * page-width;
+        // 0 at the face's outer side, 1 at the corner.
+        let q = d <= 0 ? x / Math.max(1px, page-width) : 1 - x / Math.max(1px, page-width);
+        let mapped = q + bulge * q * (1 - q);
+        return d <= 0 ? mapped * face : page-width - mapped * face;
+    }
+
+    // |d|, up to 1.
+    pure function clamped(d: float) -> float {
+        return Math.min(1, abs(d));
+    }
+
+    // Smoothstep: 0 to 1, starting and ending softly.
+    pure function smooth(t: float) -> float {
+        return t * t * (3 - 2 * t);
+    }
+
+    // Scale of a page pulled back by `amount` at most, in the middle of the
+    // change (the same for both pages shown: sin(t) = sin(1 - t)).
+    pure function depth(t: float, amount: float) -> float {
+        return 1 - amount * sin(t * 180deg);
+    }
+}

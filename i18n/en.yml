@@ -43,6 +43,17 @@ settings:
   swipe_down: Swipe down on Home
   swipe_down_search: Search apps
   swipe_down_notifications: Notifications
+  section_animations: Animations
+  animation_home_pages: Home pages
+  animation_slide: Slide
+  animation_fade: Fade
+  animation_zoom: Zoom
+  animation_cards: Cards
+  animation_flip: Flip
+  animation_cube: Cube
+  animation_cube_inside: Cube (inside)
+  animation_rotate: Rotate
+  animation_none: None
   add_new_apps_to_home: Add new apps to Home
   group_by_letter: Group apps by letter
   grid_columns: Grid columns

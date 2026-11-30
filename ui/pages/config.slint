@@ -1,7 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { I18n } from "../i18n.slint";
 import { Tokens } from "../tokens.slint";
-import { LauncherScreens, AppsView, SwipeDownAction, IconShape, LegacyIcons, BadgePosition, RewardedState } from "../types.slint";
+import { LauncherScreens, AppsView, SwipeDownAction, PageAnimation, IconShape, LegacyIcons, BadgePosition, RewardedState } from "../types.slint";
 import { Button, ButtonSkin } from "../components/button.slint";
 import { Select } from "../components/select.slint";
 import { Slider } from "../components/slider.slint";
@@ -114,6 +114,7 @@ export component ConfigPage inherits Rectangle {
     in property <LauncherScreens> launcher-screens: LauncherScreens.apps-menu;
     in property <AppsView> apps-view: AppsView.list;
     in property <SwipeDownAction> swipe-down-action: SwipeDownAction.search;
+    in property <PageAnimation> page-animation: PageAnimation.slide;
     in property <IconShape> icon-shape: IconShape.system;
     // Percent of the icon side (`ICON_CORNER_RADIUS_RANGE` in config.rs).
     in property <int> icon-corner-radius: 25;
@@ -139,6 +140,7 @@ export component ConfigPage inherits Rectangle {
     callback launcher-screens-changed(value: LauncherScreens);
     callback apps-view-changed(value: AppsView);
     callback swipe-down-action-changed(value: SwipeDownAction);
+    callback page-animation-changed(value: PageAnimation);
     callback icon-shape-changed(value: IconShape);
     callback icon-corner-radius-changed(value: int);
     callback legacy-icons-changed(value: LegacyIcons);
@@ -166,6 +168,18 @@ export component ConfigPage inherits Rectangle {
         IconShape.squircle,
         IconShape.teardrop,
         IconShape.rounded-square,
+    ];
+    // Choices of Settings > Animations > Home pages, in the order of its options.
+    property <[PageAnimation]> page-animation-choices: [
+        PageAnimation.slide,
+        PageAnimation.fade,
+        PageAnimation.zoom,
+        PageAnimation.cards,
+        PageAnimation.flip,
+        PageAnimation.cube,
+        PageAnimation.cube-inside,
+        PageAnimation.rotate,
+        PageAnimation.none,
     ];
     // Choices of Settings > Notification badges, in the order of its options.
     property <[BadgePosition]> badge-position-choices: [
@@ -444,7 +458,42 @@ export component ConfigPage inherits Rectangle {
                 }
             }
 
-            // 5. Project info and support.
+            // 5. How the launcher's views move (one setting per view).
+            if root.has-home && root.apps-view == AppsView.grid: SettingsSection {
+                title: I18n.t("settings.section_animations");
+
+                // Pages of the Home grid.
+                SettingRow {
+                    label: I18n.t("settings.animation_home_pages");
+
+                    // Same order as `page-animation-choices`.
+                    Select {
+                        options: [
+                            I18n.t("settings.animation_slide"),
+                            I18n.t("settings.animation_fade"),
+                            I18n.t("settings.animation_zoom"),
+                            I18n.t("settings.animation_cards"),
+                            I18n.t("settings.animation_flip"),
+                            I18n.t("settings.animation_cube"),
+                            I18n.t("settings.animation_cube_inside"),
+                            I18n.t("settings.animation_rotate"),
+                            I18n.t("settings.animation_none"),
+                        ];
+                        current-index: root.page-animation == PageAnimation.fade ? 1
+                            : root.page-animation == PageAnimation.zoom ? 2
+                            : root.page-animation == PageAnimation.cards ? 3
+                            : root.page-animation == PageAnimation.flip ? 4
+                            : root.page-animation == PageAnimation.cube ? 5
+                            : root.page-animation == PageAnimation.cube-inside ? 6
+                            : root.page-animation == PageAnimation.rotate ? 7
+                            : root.page-animation == PageAnimation.none ? 8
+                            : 0;
+                        selected(index) => { root.page-animation-changed(root.page-animation-choices[index]); }
+                    }
+                }
+            }
+
+            // 6. Project info and support.
             SettingsSection {
                 title: I18n.t("settings.section_about");
 

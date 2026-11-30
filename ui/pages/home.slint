@@ -2,7 +2,8 @@ import { ScrollView } from "std-widgets.slint";
 import { I18n } from "../i18n.slint";
 import { Tokens } from "../tokens.slint";
 import { HomeActions, Interaction, LauncherActions } from "../app-actions.slint";
-import { AppsView, FolderItem, HomeItem, SwipeDownAction } from "../types.slint";
+import { AppsView, FolderItem, HomeItem, PageAnimation, SwipeDownAction } from "../types.slint";
+import { PageTransition } from "../page-transition.slint";
 import { AppsLayout } from "../apps-layout.slint";
 import { AppGridItem, GridLabelMetrics, GridMetrics } from "../components/app-grid.slint";
 import { AppListItem, ListLabelMetrics, ListMetrics } from "../components/app-list-item.slint";
@@ -125,6 +126,17 @@ component HomeGrid inherits HomeLayoutBase {
     // Horizontal offset of the pages while the finger swipes them.
     in property <length> swipe-offset: 0;
     in property <bool> swiping: false;
+    in property <PageAnimation> page-animation: PageAnimation.slide;
+    // Shown position of the pages: the current one, moved by the finger (in
+    // pages). Page changes animate it (control state change); not while
+    // following the finger.
+    property <float> position: root.current-page
+        - (PageTransition.follows-finger(root.page-animation) ? root.swipe-offset / Math.max(1px, pages-area.width) : 0);
+    animate position {
+        duration: root.swiping ? 0ms : PageTransition.duration(root.page-animation);
+        // Fast start, long soft settle (Material standard deceleration).
+        easing: cubic-bezier(0.2, 0, 0, 1);
+    }
     // Used cells, from Rust: `home-cells[(page * home-rows + row) * columns + col]`
     // (0 free, 1 app or folder, 2 picture, 3 + 2 * dy + dx a large folder,
     // `dx`/`dy` cells from its top-left one) and `dock-cells[col]`.
@@ -526,19 +538,28 @@ component HomeGrid inherits HomeLayoutBase {
                 height: root.icon-size + 2 * GridMetrics.cell-padding;
             }
 
+            // Every page in one layer (not one element per page: a drag adds a
+            // page, and that must not recreate the dragged entry). Each entry
+            // is drawn with the transform of its page (`PageTransition`),
+            // around the page's own origin.
             Rectangle {
-                x: -root.current-page * pages-area.width + root.swipe-offset;
-                width: pages-area.width * root.page-count;
+                width: pages-area.width;
                 height: pages-area.height;
-                // Page change (control state change); none while following the finger.
-                animate x {
-                    duration: root.swiping ? 0ms : 200ms;
-                    easing: ease-out;
-                }
 
                 for item in root.pictures: HomePicture {
-                    x: item.page * pages-area.width + root.area-x(root.picture-col(item));
-                    y: root.area-y(root.picture-row(item));
+                    property <float> d: item.page - root.position;
+                    property <length> left: root.area-x(root.picture-col(item));
+                    property <length> top: root.area-y(root.picture-row(item));
+                    x: PageTransition.x(root.page-animation, self.d, self.left, pages-area.width);
+                    y: self.top;
+                    transform-scale-x: PageTransition.scale-x(root.page-animation, self.d, self.left, self.width, pages-area.width);
+                    transform-scale-y: PageTransition.scale-y(root.page-animation, self.d);
+                    transform-rotation: PageTransition.rotation(root.page-animation, self.d);
+                    transform-origin: {
+                        x: PageTransition.origin-x(root.page-animation, self.d, self.left, pages-area.width),
+                        y: PageTransition.origin-y(root.page-animation, self.top, pages-area.height),
+                    };
+                    opacity: PageTransition.opacity(root.page-animation, self.d);
                     width: root.area-width(root.picture-cols(item));
                     height: root.area-height(root.picture-rows(item));
                     picture: item.picture;
@@ -560,8 +581,19 @@ component HomeGrid inherits HomeLayoutBase {
                 }
 
                 for item in root.items: AppGridItem {
-                    x: item.page * pages-area.width + root.area-x(item.col);
-                    y: root.area-y(item.row);
+                    property <float> d: item.page - root.position;
+                    property <length> left: root.area-x(item.col);
+                    property <length> top: root.area-y(item.row);
+                    x: PageTransition.x(root.page-animation, self.d, self.left, pages-area.width);
+                    y: self.top;
+                    transform-scale-x: PageTransition.scale-x(root.page-animation, self.d, self.left, self.width, pages-area.width);
+                    transform-scale-y: PageTransition.scale-y(root.page-animation, self.d);
+                    transform-rotation: PageTransition.rotation(root.page-animation, self.d);
+                    transform-origin: {
+                        x: PageTransition.origin-x(root.page-animation, self.d, self.left, pages-area.width),
+                        y: PageTransition.origin-y(root.page-animation, self.top, pages-area.height),
+                    };
+                    opacity: PageTransition.opacity(root.page-animation, self.d);
                     width: root.area-width(root.item-cols(item));
                     height: root.area-height(root.item-rows(item));
                     icon-size: root.is-large-folder(item) ? root.large-icon-size : root.icon-size;
@@ -900,6 +932,7 @@ export component HomePage inherits Rectangle {
     in property <[HomeItem]> list-items: [];
     in property <AppsView> view: AppsView.grid;
     in property <SwipeDownAction> swipe-down-action: SwipeDownAction.search;
+    in property <PageAnimation> page-animation: PageAnimation.slide;
     in property <length> top-inset: 0px;
     in property <length> bottom-inset: 0px;
     in property <length> left-inset: 0px;
@@ -1105,6 +1138,7 @@ export component HomePage inherits Rectangle {
                 current-page <=> root.current-page;
                 swipe-offset: root.swipe-offset;
                 swiping: swipe.swiping;
+                page-animation: root.page-animation;
                 dragging <=> root.dragging;
                 drag-item <=> root.drag-item;
                 drag-x <=> root.drag-x;
