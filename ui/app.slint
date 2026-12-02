@@ -58,6 +58,18 @@ export component MainWindow inherits Window {
     // behind the scrim.
     private property <bool> dimmed: !root.home-enabled || root.apps-menu-open || root.folder-open || root.widget-picker-open;
 
+    // How far the Apps Menu is in, over Home (show/hide): 0 closed, 1 open. It
+    // slides up from the bottom while Home behind fades and steps back a
+    // little, and the reverse on close. Instant when an app is carried to Home
+    // (Home must be there at once).
+    private property <float> menu-shown: root.apps-menu-open ? 1 : 0;
+    animate menu-shown {
+        duration: root.menu-carrying ? 0ms : 200ms;
+        easing: ease-out;
+    }
+    // Over Home: only the scrim behind the Apps Menu follows its slide.
+    private property <bool> other-overlay: !root.home-enabled || root.folder-open || root.widget-picker-open;
+
     // An app carried from a folder or the Apps Menu to Home (see
     // `Interaction.carrying`): Home is shown at once. The Apps Menu is kept
     // alive (hidden) until the carry ends, as its entry has the touch; the
@@ -154,31 +166,41 @@ export component MainWindow inherits Window {
         }
 
         // Scrim over the wallpaper, behind the Apps Menu / folder / widget picker.
-        if root.dimmed: Rectangle {
+        if root.dimmed || root.menu-shown > 0: Rectangle {
             background: Tokens.scrim-color;
+            opacity: root.other-overlay ? 1 : root.menu-shown;
         }
 
-        // Kept alive while the Apps Menu or a folder is open (keeps its page), but hidden.
-        home := HomePage {
-            visible: root.home-enabled && !root.apps-menu-open && !root.folder-open && !root.widget-picker-open;
-            items: root.home-items;
-            pictures: root.home-pictures;
-            dock-items: root.dock-items;
-            columns: root.home-columns;
-            pages: root.home-pages;
-            rows: root.home-rows;
-            cells: root.home-cells;
-            dock-cells: root.dock-cells;
-            list-items: root.home-list;
-            open-folder(folder) => { root.show-folder(folder); }
-            view: root.apps-view;
-            swipe-down-action: root.swipe-down-action;
-            page-animation: root.page-animation;
-            top-inset: root.safe-area-insets.top;
-            bottom-inset: root.safe-area-insets.bottom;
-            left-inset: root.safe-area-insets.left;
-            right-inset: root.safe-area-insets.right;
-            open-apps-menu(focus-search) => { root.open-apps-menu(focus-search); }
+        // Kept alive while the Apps Menu or a folder is open (keeps its page), but
+        // hidden. Fades and steps back while the Apps Menu slides in over it.
+        Rectangle {
+            visible: root.home-enabled && root.menu-shown < 1 && !root.folder-open && !root.widget-picker-open;
+            opacity: 1 - root.menu-shown;
+            transform-scale-x: 1 - 0.06 * root.menu-shown;
+            transform-scale-y: self.transform-scale-x;
+
+            home := HomePage {
+                width: 100%;
+                height: 100%;
+                items: root.home-items;
+                pictures: root.home-pictures;
+                dock-items: root.dock-items;
+                columns: root.home-columns;
+                pages: root.home-pages;
+                rows: root.home-rows;
+                cells: root.home-cells;
+                dock-cells: root.dock-cells;
+                list-items: root.home-list;
+                open-folder(folder) => { root.show-folder(folder); }
+                view: root.apps-view;
+                swipe-down-action: root.swipe-down-action;
+                page-animation: root.page-animation;
+                top-inset: root.safe-area-insets.top;
+                bottom-inset: root.safe-area-insets.bottom;
+                left-inset: root.safe-area-insets.left;
+                right-inset: root.safe-area-insets.right;
+                open-apps-menu(focus-search) => { root.open-apps-menu(focus-search); }
+            }
         }
 
         // Always alive (its title input must be reachable to save it), hidden
@@ -195,8 +217,20 @@ export component MainWindow inherits Window {
             close => { root.show-home(); }
         }
 
-        if !root.home-enabled || root.apps-menu-open || root.menu-carrying: menu := AppsMenuPage {
+        // Kept alive while it slides out (`menu-shown`), above Home.
+        if !root.home-enabled || root.apps-menu-open || root.menu-shown > 0 || root.menu-carrying: menu := AppsMenuPage {
             visible: !root.menu-carrying;
+            y: root.home-enabled ? (1 - root.menu-shown) * root.height : 0;
+            // Opened again while still sliding out: it isn't created anew.
+            property <bool> open: root.apps-menu-open;
+            changed open => {
+                if self.open {
+                    self.reset();
+                    if root.focus-search-on-open {
+                        self.focus-search();
+                    }
+                }
+            }
             apps: root.apps;
             groups: root.app-groups;
             view: root.apps-view;

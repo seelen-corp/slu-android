@@ -32,6 +32,15 @@ export component AppsMenuPage inherits Rectangle {
         search.focus-text();
     }
 
+    // Opened again while still closing (kept alive by its slide out): back to
+    // a fresh state, as when it's created.
+    public function reset() {
+        debounce.stop();
+        search.unfocus-text();
+        search.text = "";
+        collection.scroll-to-top();
+    }
+
     // Closing distance of the swipe down; shorter swipes are ignored.
     private property <length> close-distance: 48px;
 
