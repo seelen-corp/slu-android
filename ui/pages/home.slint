@@ -547,7 +547,10 @@ component HomeGrid inherits HomeLayoutBase {
                 height: pages-area.height;
 
                 for item in root.pictures: HomePicture {
-                    property <float> d: item.page - root.position;
+                    // The dragged entry keeps the touch: drawn untransformed in
+                    // place (it's hidden), so the finger maps to the window as
+                    // is, even if the pages change meanwhile.
+                    property <float> d: root.is-dragged(item) ? 0 : item.page - root.position;
                     property <length> left: root.area-x(root.picture-col(item));
                     property <length> top: root.area-y(root.picture-row(item));
                     x: PageTransition.x(root.page-animation, self.d, self.left, pages-area.width);
@@ -581,7 +584,8 @@ component HomeGrid inherits HomeLayoutBase {
                 }
 
                 for item in root.items: AppGridItem {
-                    property <float> d: item.page - root.position;
+                    // See the pictures above.
+                    property <float> d: root.is-dragged(item) ? 0 : item.page - root.position;
                     property <length> left: root.area-x(item.col);
                     property <length> top: root.area-y(item.row);
                     x: PageTransition.x(root.page-animation, self.d, self.left, pages-area.width);

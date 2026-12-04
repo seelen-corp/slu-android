@@ -88,8 +88,11 @@ export component AppItemBase inherits Rectangle {
     // Carried to Home: the finger goes to `Interaction`, not to `drag-moved`.
     private property <bool> carried: false;
     private property <length> slop: 8px;
-    private property <length> pointer-x: root.absolute-position.x + touch.mouse-x;
-    private property <length> pointer-y: root.absolute-position.y + touch.mouse-y;
+    // From the TouchArea's own position, not `root`'s: when the entry has a
+    // transform (the Home pages, `PageTransition`), Slint 1.17 wraps it in a
+    // `Transform` element and `root.absolute-position` counts its `x`/`y` twice.
+    private property <length> pointer-x: touch.absolute-position.x + touch.mouse-x;
+    private property <length> pointer-y: touch.absolute-position.y + touch.mouse-y;
 
     // With `folder-apps-clickable`: the folder app whose icon is being pressed
     // (-1: none, or it's not a tap anymore), for its pressed overlay.
