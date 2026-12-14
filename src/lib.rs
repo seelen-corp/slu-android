@@ -4,9 +4,10 @@ mod system_modules;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use error::Result;
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use system_modules::config::{AppRef, EntryKey, HomeContent, Slot};
 use system_modules::{
     activity, ads, android_ctx, apps, badges, config, icons, images, locale, system, theme,
@@ -281,6 +282,8 @@ fn set_widget_frame(window: &MainWindow, id: u32, frame: slint::Image) {
             && item.picture.id == id as i32
         {
             item.picture.source = frame;
+            // The frame has arrived: drop the loading skeleton.
+            item.picture.loading = false;
             pictures.set_row_data(i, item);
             return;
         }
@@ -388,12 +391,17 @@ type PendingWidget = (u32, Option<Slot>, (u32, u32));
 type ShapedPicture = ((i32, i32), config::IconStyle, slint::Image);
 
 thread_local! {
-    /// Rendered app icons by (package, activity, size, shape). Lives on the UI
-    /// thread (`slint::Image` is not `Send`); cleared when packages change, since
-    /// an update can change the icon.
-    static ICONS: RefCell<HashMap<IconKey, slint::Image>> = Default::default();
-    /// Every launchable app, before the Apps Menu search.
+    /// Every launchable app (with its rendered icon), before the Apps Menu
+    /// search. Filled by the background indexer (`reindex`); the source of truth
+    /// for both the Apps Menu and the Home entries, so `refresh` never has to
+    /// query the system or render an icon.
     static ALL_APPS: RefCell<Vec<AppItem>> = const { RefCell::new(Vec::new()) };
+    /// Icon size (physical px, `None` in the text list) and style the icons in
+    /// `ALL_APPS` were rendered at, so a resume only re-indexes when they change.
+    static INDEXED_STYLE: Cell<Option<(Option<u32>, config::IconStyle)>> = const { Cell::new(None) };
+    /// Whether the first background index has been kicked off (once the window
+    /// is on screen and its scale factor is known).
+    static INITIAL_INDEX_DONE: Cell<bool> = const { Cell::new(false) };
     /// Current Apps Menu search.
     static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
     /// The main window, for calls coming from Java (`nativeOnHomeIntent`).
@@ -471,32 +479,10 @@ fn icon_shape(size: u32, style: config::IconStyle) -> slint::Image {
     }
 }
 
-type IconKey = (String, String, u32, config::IconStyle);
-
-fn app_icon(app: &apps::AppInfo, size: u32, style: config::IconStyle) -> slint::Image {
-    // The size is part of the key: the scale factor is only known once the
-    // window is shown, so the first refresh may render at another size.
-    let key = (
-        app.package_name.clone(),
-        app.activity_name.clone(),
-        size,
-        style,
-    );
-    if let Some(icon) = ICONS.with_borrow(|icons| icons.get(&key).cloned()) {
-        return icon;
-    }
-    match icons::load_icon(&app.package_name, &app.activity_name, size, style) {
-        Ok(buffer) => {
-            let icon = slint::Image::from_rgba8(buffer);
-            ICONS.with_borrow_mut(|icons| icons.insert(key, icon.clone()));
-            icon
-        }
-        Err(err) => {
-            log::error!("failed to load icon of {}: {err}", app.package_name);
-            slint::Image::default()
-        }
-    }
-}
+/// Bumped by every `reindex`; a background index applies its result only if it
+/// is still the latest, so overlapping re-indexes (e.g. a resume during the
+/// initial one) never flicker stale apps onto the screen.
+static REINDEX_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Whether an app is installed (as of the last refresh). Home edits drop the
 /// entries of apps that are not.
@@ -794,44 +780,22 @@ fn add_clock_widget(window: &MainWindow) {
     });
 }
 
-/// Reloads the config, the installed apps and the system look into the main
-/// window.
-fn refresh(window: &MainWindow) -> Result<()> {
-    let mut config = config::load()?;
-    // First run: Home starts with the usual apps instead of blank.
-    // (An existing Home, from before seeding existed, is only marked as seeded.)
-    let mut seeding = false;
-    if !config.home_seeded {
-        let seed = default_home()?;
-        config = config::update(|config| seeding = config.seed_home(seed))?;
-    }
-    // e.g. the Home grid was made smaller in Settings (another process).
-    if config.clone().normalize() {
-        config = config::update(|config| {
-            config.normalize();
-        })?;
-    }
-    if seeding {
-        SEEDED_HOME.set(Some(seeded_entries(&config)));
-        add_clock_widget(window);
-    }
-
-    apply_accent(window.global::<Tokens>());
-    apply_wallpaper(window.global::<Tokens>());
-
-    // The text list shows no icons: don't render them.
-    let icon_size = icon_size(&config)
-        .map(|size| (size * window.window().scale_factor()).round().max(1.0) as u32);
-    // Icons rendered at another size or style (changed in Settings) are not used
-    // anymore.
-    let style = config.icon_style();
-    ICONS
-        .with_borrow_mut(|icons| icons.retain(|key, _| Some(key.2) == icon_size && key.3 == style));
-
-    let items: Vec<AppItem> = apps::get_installed_apps()?
+/// The AppItem (icon, title, badge...) of each installed app, built from the
+/// raw infos and their rendered icon buffers (`None` where there is no icon:
+/// the text list, or a render that failed). The icon buffers are produced off
+/// the UI thread by `reindex`; building the `slint::Image`s happens here, on
+/// the UI thread, where they are used.
+fn build_app_items(
+    infos: Vec<apps::AppInfo>,
+    mut icons: Vec<Option<SharedPixelBuffer<Rgba8Pixel>>>,
+    config: &config::Config,
+) -> Vec<AppItem> {
+    icons.resize(infos.len(), None);
+    infos
         .into_iter()
-        .map(|app| AppItem {
-            icon: icon_size.map_or_else(slint::Image::default, |size| app_icon(&app, size, style)),
+        .zip(icons)
+        .map(|(app, icon)| AppItem {
+            icon: icon.map_or_else(slint::Image::default, slint::Image::from_rgba8),
             pinned: config.is_on_home(&AppRef::new(&app.package_name, &app.activity_name)),
             notifications: badges::count(&app.package_name) as i32,
             title: app.title.into(),
@@ -839,7 +803,40 @@ fn refresh(window: &MainWindow) -> Result<()> {
             activity_name: app.activity_name.into(),
             uninstallable: app.uninstallable,
         })
-        .collect();
+        .collect()
+}
+
+/// Rebuilds the window from the current config and the already-indexed apps
+/// (`ALL_APPS`). Cheap and synchronous: it never queries the system or renders
+/// an icon, so it is fine to run on every Home edit and on resume. The set of
+/// installed apps (and their icons) is refreshed off the UI thread by
+/// `reindex`, which calls this when it is done.
+fn refresh(window: &MainWindow) -> Result<()> {
+    let mut config = config::load()?;
+    // e.g. the Home grid was made smaller in Settings (another process).
+    if config.clone().normalize() {
+        config = config::update(|config| {
+            config.normalize();
+        })?;
+    }
+
+    apply_accent(window.global::<Tokens>());
+    apply_wallpaper(window.global::<Tokens>());
+
+    // The text list shows no icons.
+    let icon_size = icon_size(&config)
+        .map(|size| (size * window.window().scale_factor()).round().max(1.0) as u32);
+    let style = config.icon_style();
+
+    // The icons were rendered once, by `reindex`; only the per-config state
+    // (pinned on Home, notification count) is refreshed on each `refresh`.
+    ALL_APPS.with_borrow_mut(|apps| {
+        for item in apps.iter_mut() {
+            item.pinned = config.is_on_home(&item.app_ref());
+            item.notifications = badges::count(&item.package_name) as i32;
+        }
+    });
+    let items: Vec<AppItem> = ALL_APPS.with_borrow(|apps| apps.clone());
     let by_ref: HashMap<(&str, &str), &AppItem> = items
         .iter()
         .map(|item| {
@@ -885,17 +882,19 @@ fn refresh(window: &MainWindow) -> Result<()> {
                     source: picture_image(&image.file),
                     columns: image.columns as i32,
                     rows: image.rows as i32,
+                    loading: false,
                 };
             }
-            // Shown like a picture, with its latest frame.
+            // Shown like a picture, with its latest frame; a loading skeleton
+            // until its first frame arrives (`set_widget_frame`).
             HomeContent::Widget(widget) => {
                 item.is_picture = true;
+                let frame = WIDGET_FRAMES.with_borrow(|frames| frames.get(&widget.id).cloned());
                 item.picture = PictureItem {
                     id: widget.id as i32,
                     widget: true,
-                    source: WIDGET_FRAMES
-                        .with_borrow(|frames| frames.get(&widget.id).cloned())
-                        .unwrap_or_default(),
+                    loading: frame.is_none(),
+                    source: frame.unwrap_or_default(),
                     columns: widget.columns as i32,
                     rows: widget.rows as i32,
                 };
@@ -1021,10 +1020,113 @@ fn refresh(window: &MainWindow) -> Result<()> {
     layout.set_icon_shape_type(config.icon_shape.into());
     layout.set_icon_corner_radius(config.icon_corner_radius as f32 / 100.0);
 
-    ALL_APPS.with_borrow_mut(|apps| *apps = items);
     SHOWN_CONFIG.with_borrow_mut(|shown| *shown = config);
     apply_search(window);
     Ok(())
+}
+
+/// Icon size (physical px, `None` in the text list) and style the current
+/// config renders app icons at.
+fn indexed_style(window: &MainWindow, config: &config::Config) -> (Option<u32>, config::IconStyle) {
+    let size = icon_size(config)
+        .map(|size| (size * window.window().scale_factor()).round().max(1.0) as u32);
+    (size, config.icon_style())
+}
+
+/// Re-reads the installed apps and re-renders their icons off the UI thread,
+/// then swaps them into `ALL_APPS` and refreshes the window. Never blocks the
+/// event loop: the launcher keeps running (and keeps showing whatever apps it
+/// already had) while the slow PackageManager query and icon rendering happen
+/// on a worker thread. The newest call wins (`REINDEX_GENERATION`).
+///
+/// On the first run it also seeds Home from the freshly queried apps, and
+/// drops Home entries of apps that are no longer installed once the real list
+/// is in (the sanitization step is `refresh` + `drop_uninstalled` on the next
+/// edit; stale entries are simply skipped until then).
+fn reindex(window: &MainWindow) {
+    let config = match config::load() {
+        Ok(config) => config,
+        Err(err) => {
+            log::error!("failed to load the config before indexing apps: {err}");
+            return;
+        }
+    };
+    let first_run = !config.home_seeded;
+    let (size, style) = indexed_style(window, &config);
+    let generation = REINDEX_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let weak = window.as_weak();
+    std::thread::spawn(move || {
+        let infos = apps::get_installed_apps().unwrap_or_else(|err| {
+            log::error!("failed to query the installed apps: {err}");
+            Vec::new()
+        });
+        // Nothing to apply (e.g. the query failed and there was no cache): keep
+        // whatever is on screen rather than blanking it out.
+        if infos.is_empty() {
+            return;
+        }
+        apps::save_cache(&infos);
+        let seed = first_run.then(default_home).and_then(|seed| {
+            seed.inspect_err(|err| log::error!("failed to build the default Home: {err}"))
+                .ok()
+        });
+        let icons: Vec<Option<SharedPixelBuffer<Rgba8Pixel>>> = infos
+            .iter()
+            .map(|app| {
+                size.and_then(|size| {
+                    icons::load_icon(&app.package_name, &app.activity_name, size, style)
+                        .inspect_err(|err| {
+                            log::error!("failed to load icon of {}: {err}", app.package_name)
+                        })
+                        .ok()
+                })
+            })
+            .collect();
+        weak.upgrade_in_event_loop(move |window| {
+            apply_index(&window, generation, infos, icons, seed, (size, style));
+        })
+        .ok();
+    });
+}
+
+/// Puts the result of a background `reindex` into the window, on the UI thread.
+fn apply_index(
+    window: &MainWindow,
+    generation: u64,
+    infos: Vec<apps::AppInfo>,
+    icons: Vec<Option<SharedPixelBuffer<Rgba8Pixel>>>,
+    seed: Option<config::HomeSeed>,
+    style: (Option<u32>, config::IconStyle),
+) {
+    // A newer index has been requested since: its result supersedes this one.
+    if REINDEX_GENERATION.load(Ordering::SeqCst) != generation {
+        return;
+    }
+    // First run: give Home its starting layout from the apps just queried.
+    if let Some(seed) = seed {
+        let mut seeding = false;
+        match config::update(|config| seeding = config.seed_home(seed)) {
+            Ok(config) if seeding => {
+                SEEDED_HOME.set(Some(seeded_entries(&config)));
+                add_clock_widget(window);
+            }
+            Ok(_) => {}
+            Err(err) => log::error!("failed to seed Home: {err}"),
+        }
+    }
+    let config = match config::load() {
+        Ok(config) => config,
+        Err(err) => {
+            log::error!("failed to load the config after indexing apps: {err}");
+            return;
+        }
+    };
+    let items = build_app_items(infos, icons, &config);
+    ALL_APPS.with_borrow_mut(|apps| *apps = items);
+    INDEXED_STYLE.set(Some(style));
+    // Real icons are in now: drop the loading skeletons.
+    window.set_indexing(false);
+    log_error("refresh after indexing apps", refresh(window));
 }
 
 /// The notification counts changed (`badges`): updates the entries of Home in
@@ -1311,8 +1413,21 @@ impl From<ads::RewardedState> for RewardedState {
 fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
     let window = MainWindow::new()?;
     setup_i18n(window.global::<I18n>(), locale);
-    // A new install: Home not seeded yet (`refresh` seeds it).
-    let first_run = !config::load()?.home_seeded;
+    // A new install: Home not seeded yet (the first `reindex` seeds it from the
+    // apps it queries). On every later launch the apps come from the on-disk
+    // cache, so the first frame already shows them (titles and layout); their
+    // icons fill in as `reindex` re-renders them, instead of the launcher
+    // waiting on the slow PackageManager query before it can paint anything.
+    let config = config::load()?;
+    let first_run = !config.home_seeded;
+    let cached = apps::load_cache();
+    if !cached.is_empty() {
+        let items = build_app_items(cached, Vec::new(), &config);
+        ALL_APPS.with_borrow_mut(|apps| *apps = items);
+    }
+    // The icons aren't rendered yet: Home shows loading skeletons until the
+    // first background index finishes (`apply_index`).
+    window.set_indexing(true);
     refresh(&window)?;
     if first_run {
         log_error(
@@ -1327,6 +1442,15 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
     *on_resume.borrow_mut() = Some(Box::new(move || {
         weak.upgrade_in_event_loop(|window| {
             log_error("refresh on resume", refresh(&window));
+            // Installs and removals are caught live by the package receiver
+            // while the launcher runs; a resume only has to re-index when the
+            // icon size or shape was changed in Settings (another process), as
+            // that needs the icons rendered again.
+            let restyle = config::load()
+                .is_ok_and(|config| INDEXED_STYLE.get() != Some(indexed_style(&window, &config)));
+            if restyle {
+                reindex(&window);
+            }
             window.invoke_show_home();
         })
         .ok();
@@ -1369,6 +1493,12 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
             slint::RenderingState::AfterRendering => {
                 widget_gpu::after_rendering();
                 if let Some(window) = paced.upgrade() {
+                    // The window is on screen now, so its scale factor is final:
+                    // index the apps once, off the UI thread, rendering their
+                    // icons at the right size.
+                    if !INITIAL_INDEX_DONE.replace(true) {
+                        reindex(&window);
+                    }
                     pace_animation_frames(window.window());
                 }
             }
@@ -1392,6 +1522,17 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
     if let Err(err) = notifier {
         log::error!("widget GPU frames unavailable: {err}");
         log_error("use widget bitmaps", widgets::use_bitmaps());
+        // Without the rendering notifier `AfterRendering` never fires, so kick
+        // off the initial app index from the event loop instead.
+        let weak = window.as_weak();
+        slint::invoke_from_event_loop(move || {
+            if let Some(window) = weak.upgrade()
+                && !INITIAL_INDEX_DONE.replace(true)
+            {
+                reindex(&window);
+            }
+        })
+        .ok();
     }
     let weak = window.as_weak();
     widgets::subscribe_added(move |id, provider| {
@@ -1691,8 +1832,9 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
             if let Some(package) = installed {
                 log_error("add new app to home", add_new_app_to_home(&package));
             }
-            ICONS.with_borrow_mut(|icons| icons.clear());
-            log_error("refresh apps", refresh(&window));
+            // Re-reads the apps and re-renders their icons off the UI thread,
+            // then refreshes; the stale list stays on screen meanwhile.
+            reindex(&window);
         })
         .ok();
     });
@@ -1710,7 +1852,7 @@ fn run(app: slint::android::AndroidApp) -> Result<()> {
     use slint::android::android_activity::{MainEvent, PollEvent};
 
     android_ctx::init(&app)?;
-    apps::init()?;
+    apps::init(app.internal_data_path())?;
     config::init(app.internal_data_path())?;
     images::init(app.internal_data_path())?;
 

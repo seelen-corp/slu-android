@@ -1,0 +1,29 @@
+import { Tokens } from "../tokens.slint";
+
+// Generic loading placeholder, shown where an app icon, folder, image or widget
+// will be while it is still being prepared (the apps are being indexed, a
+// widget's first frame hasn't arrived yet...). A near-invisible translucent box
+// with a faint outline over the wallpaper, with a soft pulse that marks it as
+// an ongoing loading state (manifesto: motion only for state indicators). The
+// box stays clearly visible with animations disabled; the pulse only modulates
+// it. Removed by whoever shows it once the real content is ready.
+export component SkeletonBox inherits Rectangle {
+    // Corner radius: generic, roughly matching an icon's soft corners.
+    in property <length> radius: Tokens.radius-l;
+
+    border-radius: root.radius;
+    background: Tokens.skeleton-color;
+    border-width: 1px;
+    border-color: Tokens.skeleton-border-color;
+
+    // Breathing pulse between full and half opacity (loading feedback).
+    property <bool> dim: false;
+    opacity: root.dim ? 0.5 : 1;
+    animate opacity { duration: 800ms; easing: ease-in-out; }
+
+    Timer {
+        interval: 800ms;
+        running: true;
+        triggered => { root.dim = !root.dim; }
+    }
+}

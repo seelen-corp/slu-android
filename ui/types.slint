@@ -47,6 +47,9 @@ export struct PictureItem {
     source: image,
     columns: int,
     rows: int,
+    // The content isn't ready yet (a widget whose first frame hasn't arrived):
+    // a loading skeleton is shown instead of `source`.
+    loading: bool,
 }
 
 // A widget provider, in the widget picker. Sorted by app, then label.

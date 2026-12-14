@@ -3,6 +3,7 @@ import { AppsLayout } from "../apps-layout.slint";
 import { AppItemBase } from "app-item-base.slint";
 import { WallpaperLabel } from "wallpaper-label.slint";
 import { FolderIcon } from "folder-icon.slint";
+import { SkeletonBox } from "skeleton.slint";
 import { Badge, IconBadge } from "badge.slint";
 import { BadgePosition } from "../types.slint";
 import { Interaction } from "../app-actions.slint";
@@ -44,6 +45,8 @@ export component AppListItem inherits AppItemBase {
     // view is animating its opening/closing (its icons fly over it).
     in property <bool> icon-hidden: false;
     in property <float> label-opacity: 1;
+    // The apps are still being indexed: show a skeleton where the icon will be.
+    in property <bool> indexing: false;
 
     // The icon, left in the row and vertically centered (no icon in the text
     // list: the opening starts from the center).
@@ -71,18 +74,23 @@ export component AppListItem inherits AppItemBase {
                 visible: !root.content-hidden;
                 opacity: root.icon-hidden ? 0 : 1;
 
-                if !root.is-folder: Image {
+                if root.indexing: SkeletonBox {
+                    width: 100%;
+                    height: 100%;
+                }
+
+                if !root.is-folder && !root.indexing: Image {
                     source: root.app.icon;
                     width: 100%;
                     height: 100%;
                 }
-                if root.is-folder: FolderIcon {
+                if root.is-folder && !root.indexing: FolderIcon {
                     apps: root.folder.apps;
                     apps-hidden: root.folder.id == Interaction.opened-folder-id;
                     width: 100%;
                     height: 100%;
                 }
-                IconBadge {
+                if !root.indexing: IconBadge {
                     count: root.badge-count;
                 }
             }

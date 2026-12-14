@@ -127,6 +127,9 @@ component HomeGrid inherits HomeLayoutBase {
     in property <length> swipe-offset: 0;
     in property <bool> swiping: false;
     in property <PageAnimation> page-animation: PageAnimation.slide;
+    // The apps are still being indexed: entries show a loading skeleton in
+    // place of their (not-yet-rendered) icon.
+    in property <bool> indexing: false;
     // Shown position of the pages: the current one, moved by the finger (in
     // pages). Page changes animate it (control state change); not while
     // following the finger.
@@ -602,6 +605,7 @@ component HomeGrid inherits HomeLayoutBase {
                     height: root.area-height(root.item-rows(item));
                     icon-size: root.is-large-folder(item) ? root.large-icon-size : root.icon-size;
                     label-height: root.label-height;
+                    indexing: root.indexing;
                     app: item.app;
                     is-folder: item.is-folder;
                     folder: item.folder;
@@ -670,6 +674,7 @@ component HomeGrid inherits HomeLayoutBase {
                 width: root.dock-slot-width;
                 height: root.dock-slot-height;
                 icon-size: root.icon-size;
+                indexing: root.indexing;
                 app: item.app;
                 is-folder: item.is-folder;
                 folder: item.folder;
@@ -791,6 +796,8 @@ component HomeList inherits HomeLayoutBase {
     in property <[HomeItem]> items: [];
     in property <bool> show-icon: true;
     in property <length> swipe-distance: 48px;
+    // The apps are still being indexed: rows show a loading skeleton icon.
+    in property <bool> indexing: false;
 
     callback open-apps-menu(focus-search: bool);
     // Swipe down at the top (the action depends on Settings).
@@ -880,6 +887,7 @@ component HomeList inherits HomeLayoutBase {
                     y: root.edge + index * root.row-height;
                     width: Math.max(0, scroll.visible-width - 2 * root.edge);
                     height: root.row-height;
+                    indexing: root.indexing;
                     app: item.app;
                     is-folder: item.is-folder;
                     folder: item.folder;
@@ -937,6 +945,9 @@ export component HomePage inherits Rectangle {
     in property <AppsView> view: AppsView.grid;
     in property <SwipeDownAction> swipe-down-action: SwipeDownAction.search;
     in property <PageAnimation> page-animation: PageAnimation.slide;
+    // The apps are still being indexed (icons not rendered yet): show loading
+    // skeletons in place of the icons.
+    in property <bool> indexing: false;
     in property <length> top-inset: 0px;
     in property <length> bottom-inset: 0px;
     in property <length> left-inset: 0px;
@@ -1129,6 +1140,7 @@ export component HomePage inherits Rectangle {
 
             if root.grid: HomeGrid {
                 vertical-stretch: 1;
+                indexing: root.indexing;
                 items: root.items;
                 pictures: root.pictures;
                 dock-items: root.dock-items;
@@ -1155,6 +1167,7 @@ export component HomePage inherits Rectangle {
 
             if !root.grid: HomeList {
                 vertical-stretch: 1;
+                indexing: root.indexing;
                 items: root.list-items;
                 swipe-distance: root.swipe-distance;
                 show-icon: root.view == AppsView.list;

@@ -46,6 +46,9 @@ export component MainWindow inherits Window {
     in-out property <bool> widget-picker-open: false;
     in property <[WidgetProviderItem]> widget-providers: [];
     in property <bool> widget-providers-loading: false;
+    // The installed apps are still being indexed and their icons rendered
+    // (startup): Home shows loading skeletons in place of the icons meanwhile.
+    in property <bool> indexing: false;
 
     // The system wallpaper is drawn behind the window (wallpaper theme).
     background: transparent;
@@ -201,6 +204,7 @@ export component MainWindow inherits Window {
             home := HomePage {
                 width: 100%;
                 height: 100%;
+                indexing: root.indexing;
                 items: root.home-items;
                 pictures: root.home-pictures;
                 dock-items: root.dock-items;

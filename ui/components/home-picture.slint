@@ -2,6 +2,7 @@ import { Tokens } from "../tokens.slint";
 import { HomeActions } from "../app-actions.slint";
 import { AppItemBase } from "app-item-base.slint";
 import { GridMetrics } from "app-grid.slint";
+import { SkeletonBox } from "skeleton.slint";
 import { AppsLayout } from "../apps-layout.slint";
 import { IconShape, PictureItem } from "../types.slint";
 
@@ -33,6 +34,14 @@ export component PictureImage inherits Rectangle {
         height: parent.height;
         source: root.source;
         image-fit: root.widget ? fill : cover;
+        visible: !root.picture.loading;
+    }
+
+    // A widget whose first frame hasn't arrived yet: show a skeleton meanwhile.
+    if root.picture.loading: SkeletonBox {
+        width: parent.width;
+        height: parent.height;
+        radius: root.border-radius;
     }
 
     // Exactly over the shaped image (its transparent corners stay clear).

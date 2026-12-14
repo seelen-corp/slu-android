@@ -4,6 +4,7 @@ import { AppItem } from "../types.slint";
 import { AppItemBase } from "app-item-base.slint";
 import { WallpaperLabel } from "wallpaper-label.slint";
 import { FolderIcon } from "folder-icon.slint";
+import { SkeletonBox } from "skeleton.slint";
 import { IconBadge } from "badge.slint";
 import { DropLine, DropLineMetrics } from "drop-line.slint";
 import { Interaction } from "../app-actions.slint";
@@ -61,6 +62,8 @@ export component AppGridItem inherits AppItemBase {
     // view is animating its opening/closing (its icons fly over it).
     in property <bool> icon-hidden: false;
     in property <float> label-opacity: 1;
+    // The apps are still being indexed: show a skeleton where the icon will be.
+    in property <bool> indexing: false;
 
     folder-apps-clickable: root.is-folder && root.large-folder;
     folder-app-at(x, y) => { return folder-icon.app-at(x, y); }
@@ -88,19 +91,25 @@ export component AppGridItem inherits AppItemBase {
                     // Not `visible`: it keeps its place in the layout.
                     opacity: root.icon-hidden ? 0 : 1;
 
-                    if !root.is-folder: Image {
+                    if root.indexing: SkeletonBox {
+                        width: 100%;
+                        height: 100%;
+                    }
+
+                    if !root.is-folder && !root.indexing: Image {
                         source: root.app.icon;
                         width: 100%;
                         height: 100%;
                     }
-                    // Always there (hidden for apps), for `folder-app-at`.
+                    // Always there (hidden for apps or while indexing), for
+                    // `folder-app-at`.
                     folder-icon := FolderIcon {
-                        visible: root.is-folder;
+                        visible: root.is-folder && !root.indexing;
                         apps: root.folder.apps;
                         pressed-index: root.pressed-folder-app;
                         apps-hidden: root.folder.id == Interaction.opened-folder-id;
                     }
-                    IconBadge {
+                    if !root.indexing: IconBadge {
                         count: root.badge-count;
                     }
                 }

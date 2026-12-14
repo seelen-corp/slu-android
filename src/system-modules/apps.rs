@@ -1,8 +1,9 @@
 //! Installed-apps system module: get the current list, and subscribe to
 //! changes (install/uninstall/update) via a JNI-registered BroadcastReceiver.
 
-use std::sync::Mutex;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -78,13 +79,79 @@ pub enum PackageChange {
 
 static SUBSCRIBERS: Mutex<Vec<Subscriber>> = Mutex::new(Vec::new());
 
+/// Path of the installed-apps cache (`apps.cache`), in the app's internal data
+/// directory. The cache lets the launcher paint its apps on the very first
+/// frame, before the (slow) PackageManager query runs in the background.
+static CACHE_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+const CACHE_FILE: &str = "apps.cache";
+
 /// Must be called once from `android_main`, after `android_ctx::init`.
-/// Registers the BroadcastReceiver used to detect package changes.
-pub fn init() -> Result<()> {
+/// Registers the BroadcastReceiver used to detect package changes and points
+/// the installed-apps cache at the app's internal data directory.
+pub fn init(data_dir: Option<PathBuf>) -> Result<()> {
+    if let Some(dir) = data_dir {
+        CACHE_PATH.set(dir.join(CACHE_FILE)).ok();
+    }
     let ctx = android_ctx::get()?;
     let mut env = ctx.vm.attach_current_thread()?;
     register_package_receiver(&mut env, ctx.activity.as_obj(), ctx.class_loader.as_obj())?;
     Ok(())
+}
+
+/// Reads the cached installed-apps list written by the last `save_cache`. Empty
+/// if there is no cache yet (first ever launch) or it can't be read: the caller
+/// then waits for the live PackageManager query. Never blocks on JNI.
+pub fn load_cache() -> Vec<AppInfo> {
+    let Some(path) = CACHE_PATH.get() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            // package \t activity \t uninstallable \t category \t title; the
+            // title is last so it may itself contain tabs.
+            let mut parts = line.splitn(5, '\t');
+            let package_name = parts.next()?.to_owned();
+            let activity_name = parts.next()?.to_owned();
+            let uninstallable = parts.next()? != "0";
+            let category = parts.next()?.parse().ok()?;
+            let title = parts.next()?.to_owned();
+            (!package_name.is_empty() && !activity_name.is_empty()).then_some(AppInfo {
+                package_name,
+                activity_name,
+                title,
+                uninstallable,
+                category,
+            })
+        })
+        .collect()
+}
+
+/// Persists the installed-apps list for the next launch (`load_cache`), written
+/// atomically (temp file + rename). Best effort: failures are logged, not
+/// propagated, since the live list is already in hand.
+pub fn save_cache(apps: &[AppInfo]) {
+    let Some(path) = CACHE_PATH.get() else {
+        return;
+    };
+    let mut text = String::new();
+    for app in apps {
+        // Newlines would break the line format; tabs only matter before the
+        // (last) title field, which keeps its own.
+        let title = app.title.replace(['\n', '\r'], " ");
+        text.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            app.package_name, app.activity_name, app.uninstallable as u8, app.category, title
+        ));
+    }
+    let tmp = path.with_extension("tmp");
+    let saved = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path));
+    if let Err(err) = saved {
+        log::error!("failed to save the apps cache: {err}");
+    }
 }
 
 /// Synchronously queries the PackageManager for every launchable app for the
