@@ -8,10 +8,51 @@ import { TopSwipeArea } from "../components/top-swipe-area.slint";
 import { GridLabelMetrics, GridMetrics } from "../components/app-grid.slint";
 import { ListLabelMetrics, ListMetrics } from "../components/app-list-item.slint";
 import { WallpaperLabel } from "../components/wallpaper-label.slint";
+import { FolderIconLayout } from "../components/folder-icon.slint";
+
+// The folder view opening (show/hide), as a function of its progress `p`
+// (0 closed, 1 open; it runs linearly, each phase has its own easing). In
+// order: the icons of the apps fly from the folder's icon on Home to their
+// place, one after another; the scrim comes in behind them; then the title and
+// the labels. Closing plays it backwards. Each phase starts before the previous
+// one ends, so it reads as one continuous movement.
+export global FolderTransition {
+    public pure function open-duration() -> duration {
+        return 520ms;
+    }
+    public pure function close-duration() -> duration {
+        return 360ms;
+    }
+
+    // Icon of app `index`: 0 on the folder's icon, 1 in its place.
+    public pure function flight(p: float, index: int) -> float {
+        let start = Math.min(index, 8) * 0.03;
+        return FolderTransition.decelerate(Math.clamp((p - start) / 0.6, 0, 1));
+    }
+    // Scrim behind the folder (and Home fading out under it).
+    public pure function backdrop(p: float) -> float {
+        return FolderTransition.smooth(Math.clamp((p - 0.15) / 0.5, 0, 1));
+    }
+    // Title and labels.
+    public pure function content(p: float) -> float {
+        return FolderTransition.decelerate(Math.clamp((p - 0.55) / 0.45, 0, 1));
+    }
+
+    // Fast start, long soft landing.
+    pure function decelerate(t: float) -> float {
+        return 1 - Math.pow(1 - t, 4);
+    }
+    // Smoothstep: starts and ends softly.
+    pure function smooth(t: float) -> float {
+        return t * t * (3 - 2 * t);
+    }
+}
 
 // A folder of Home, opened: its title as the whole first row (a transparent
 // input, edited by tapping it), then its apps in the view chosen in Settings,
-// over the wallpaper (behind the scrim, like a modal). Long press an app to
+// over the wallpaper (behind the scrim, like a modal). Title and apps are
+// centered on screen; up to 9 apps (3x3 in the grid) are shown, more scroll.
+// Opens and closes with `FolderTransition` (`shown`). Long press an app to
 // reorder it (drag) or open its menu; holding it dragged over the margins
 // carries it out to Home. Tapping the background,
 // swiping down (at the top) or Back closes it.
@@ -25,6 +66,10 @@ export component FolderPage inherits Rectangle {
     in property <length> bottom-inset: 0px;
     in property <length> left-inset: 0px;
     in property <length> right-inset: 0px;
+    // Opening progress (`FolderTransition`): 0 closed, 1 open.
+    in property <float> shown: 1;
+    // Takes touches (not while closing).
+    in property <bool> interactive: true;
 
     callback close();
 
@@ -61,6 +106,38 @@ export component FolderPage inherits Rectangle {
     private property <length> row-height: root.view == AppsView.grid
         ? GridMetrics.cell-height(root.grid-icon, true, AppsLayout.label-lines * grid-label.preferred-height)
         : ListMetrics.row-height(list-label.preferred-height);
+    // Apps shown without scrolling: 3 rows of the grid, the same number of
+    // list rows.
+    private property <int> max-apps: 9;
+    private property <int> max-rows: root.view == AppsView.grid ? Math.ceil(root.max-apps / root.folder-columns) : root.max-apps;
+    private property <length> row-gap: root.view == AppsView.grid ? AppsLayout.padding : 0;
+    private property <length> max-apps-height: 2 * AppsLayout.padding + root.max-rows * root.row-height + (root.max-rows - 1) * root.row-gap;
+
+    // Opening animation (`FolderTransition`).
+    private property <bool> animating: root.shown > 0 && root.shown < 1;
+    private property <float> content-shown: FolderTransition.content(root.shown);
+    // Icons fly over the view (not the text list, which has none).
+    private property <bool> flying: root.animating && root.view != AppsView.text-list;
+    // The folder's icon on Home (size 0: unknown, from the center).
+    private property <length> origin-x: Interaction.folder-origin-x - root.absolute-position.x;
+    private property <length> origin-y: Interaction.folder-origin-y - root.absolute-position.y;
+    private property <length> origin-size: Interaction.folder-origin-size;
+    // Where the icons of the apps are drawn in the view (with its scroll).
+    private property <length> apps-left: collection.absolute-position.x - root.absolute-position.x;
+    private property <length> apps-top: collection.absolute-position.y - root.absolute-position.y;
+    private property <length> icon-size: root.view == AppsView.grid ? root.grid-icon : ListMetrics.icon-size();
+    private property <length> cell-width: collection.apps-width / Math.max(1, root.folder-columns);
+
+    pure function icon-x(index: int) -> length {
+        return root.view == AppsView.grid
+            ? root.apps-left + collection.apps-x + Math.mod(index, root.folder-columns) * root.cell-width + (root.cell-width - root.icon-size) / 2
+            : root.apps-left + AppsLayout.padding + ListMetrics.row-padding;
+    }
+    pure function icon-y(index: int) -> length {
+        return root.view == AppsView.grid
+            ? root.apps-top + collection.scroll-y + AppsLayout.padding + Math.floor(index / root.folder-columns) * (root.row-height + root.row-gap) + GridMetrics.cell-padding
+            : root.apps-top + collection.scroll-y + AppsLayout.padding + index * root.row-height + (root.row-height - root.icon-size) / 2;
+    }
 
     // Saved title changed (e.g. Rust trimmed it): shown unless being edited.
     changed shown-title => {
@@ -106,7 +183,9 @@ export component FolderPage inherits Rectangle {
             clicked => { root.close(); }
         }
 
+        // Title and apps, centered on screen.
         VerticalLayout {
+            alignment: center;
             padding-top: root.top-inset + Tokens.spacing-xs;
             padding-bottom: root.bottom-inset;
             padding-left: root.left-inset;
@@ -122,6 +201,7 @@ export component FolderPage inherits Rectangle {
                 Rectangle {
                     height: root.row-height;
                     border-radius: Tokens.radius-s;
+                    opacity: root.content-shown;
                     // Focus ring (UX exception: shows where the keyboard input goes).
                     border-width: root.editing ? 2px : 0;
                     border-color: Tokens.system-accent-color;
@@ -129,6 +209,8 @@ export component FolderPage inherits Rectangle {
                     // The title (with the wallpaper text shadow) while not editing.
                     WallpaperLabel {
                         x: Tokens.spacing-s;
+                        // Rises into place as it fades in.
+                        y: (1 - root.content-shown) * Tokens.spacing-s;
                         width: parent.width - 2 * Tokens.spacing-s;
                         height: parent.height;
                         visible: !root.editing;
@@ -173,15 +255,41 @@ export component FolderPage inherits Rectangle {
                 // In the folder's own order, which the user sets by dragging.
                 sortable: true;
                 carriable: true;
+                icons-hidden: root.flying;
+                labels-opacity: root.content-shown;
                 app-moved(app, index) => { HomeActions.move-in-folder(root.folder.id, app, index); }
-                // Only as tall as its apps (it scrolls if they don't fit): the
-                // space below is background.
-                max-height: self.content-height;
-            }
-
-            Rectangle {
-                vertical-stretch: 1;
+                // Only as tall as its apps, up to `max-apps` (more scroll); the
+                // space around is background. Preferred, not stretched (a
+                // centered layout doesn't stretch its children); on a short
+                // screen (landscape) the layout makes it smaller.
+                preferred-height: Math.min(self.content-height, root.max-apps-height);
+                min-height: 0;
             }
         }
     }
+
+    // While animating: the icons of the apps shown (those in the folder's
+    // icon, up to 9), flying between the folder's icon and their place.
+    if root.flying: Rectangle {
+        for app[index] in root.folder.apps: Image {
+            property <float> f: FolderTransition.flight(root.shown, index);
+            property <length> from-size: root.origin-size > 0 ? FolderIconLayout.cell(root.origin-size) : 0;
+            property <length> from-x: root.origin-size > 0 ? root.origin-x + FolderIconLayout.app-x(root.origin-size, index) : root.width / 2;
+            property <length> from-y: root.origin-size > 0 ? root.origin-y + FolderIconLayout.app-y(root.origin-size, index) : root.height / 2;
+            property <length> to-x: root.icon-x(index);
+            property <length> to-y: root.icon-y(index);
+            property <length> size: self.from-size + (root.icon-size - self.from-size) * self.f;
+
+            // Only the ones whose place is in view.
+            visible: index < root.max-apps && self.to-y + root.icon-size > root.apps-top && self.to-y < root.apps-top + collection.height;
+            x: self.from-x + (self.to-x - self.from-x) * self.f;
+            y: self.from-y + (self.to-y - self.from-y) * self.f;
+            width: self.size;
+            height: self.size;
+            source: app.icon;
+        }
+    }
+
+    // Closing: touches go nowhere until it's gone.
+    if !root.interactive: TouchArea { }
 }

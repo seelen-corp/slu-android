@@ -1,7 +1,7 @@
 import { HomePage } from "pages/home.slint";
 import { AppsMenuPage } from "pages/apps-menu.slint";
 import { ConfigPage } from "pages/config.slint";
-import { FolderPage } from "pages/folder.slint";
+import { FolderPage, FolderTransition } from "pages/folder.slint";
 import { WidgetPickerPage } from "pages/widget-picker.slint";
 import { Tokens } from "tokens.slint";
 import { AppItem, AppGroup, FolderItem, HomeItem, PictureItem, WidgetProviderItem, LauncherScreens, AppsView, SwipeDownAction, PageAnimation, IconShape, LegacyIcons, BadgePosition, RewardedState } from "types.slint";
@@ -67,8 +67,25 @@ export component MainWindow inherits Window {
         duration: root.menu-carrying ? 0ms : 200ms;
         easing: ease-out;
     }
-    // Over Home: only the scrim behind the Apps Menu follows its slide.
-    private property <bool> other-overlay: !root.home-enabled || root.folder-open || root.widget-picker-open;
+    // How far the folder view is open (`FolderTransition`): 0 closed, 1 open.
+    // Kept drawn until it's closed. Instant when an app is carried out of it
+    // to Home (Home must be there at once).
+    private property <float> folder-shown: root.folder-open ? 1 : 0;
+    animate folder-shown {
+        duration: root.carrying ? 0ms : root.folder-open ? FolderTransition.open-duration() : FolderTransition.close-duration();
+        easing: linear;
+    }
+    private property <float> folder-backdrop: FolderTransition.backdrop(root.folder-shown);
+    // Closed: its icon on Home draws its apps again.
+    changed folder-shown => {
+        if self.folder-shown == 0 && !root.folder-open {
+            Interaction.opened-folder-id = -1;
+        }
+    }
+
+    // Over Home: only the scrim behind the Apps Menu or a folder follows their
+    // animation.
+    private property <bool> other-overlay: !root.home-enabled || root.widget-picker-open;
 
     // An app carried from a folder or the Apps Menu to Home (see
     // `Interaction.carrying`): Home is shown at once. The Apps Menu is kept
@@ -124,6 +141,7 @@ export component MainWindow inherits Window {
 
     function show-folder(folder: FolderItem) {
         root.open-folder = folder;
+        Interaction.opened-folder-id = folder.id;
         root.folder-open = true;
         folder-page.reset();
         HomeActions.folder-shown(folder.id);
@@ -166,16 +184,17 @@ export component MainWindow inherits Window {
         }
 
         // Scrim over the wallpaper, behind the Apps Menu / folder / widget picker.
-        if root.dimmed || root.menu-shown > 0: Rectangle {
+        if root.dimmed || root.menu-shown > 0 || root.folder-shown > 0: Rectangle {
             background: Tokens.scrim-color;
-            opacity: root.other-overlay ? 1 : root.menu-shown;
+            opacity: root.other-overlay ? 1 : Math.max(root.menu-shown, root.folder-backdrop);
         }
 
         // Kept alive while the Apps Menu or a folder is open (keeps its page), but
-        // hidden. Fades and steps back while the Apps Menu slides in over it.
+        // hidden. Fades and steps back while the Apps Menu slides in over it;
+        // fades under the scrim while a folder opens.
         Rectangle {
-            visible: root.home-enabled && root.menu-shown < 1 && !root.folder-open && !root.widget-picker-open;
-            opacity: 1 - root.menu-shown;
+            visible: root.home-enabled && root.menu-shown < 1 && root.folder-shown < 1 && !root.widget-picker-open;
+            opacity: (1 - root.menu-shown) * (1 - root.folder-backdrop);
             transform-scale-x: 1 - 0.06 * root.menu-shown;
             transform-scale-y: self.transform-scale-x;
 
@@ -204,9 +223,11 @@ export component MainWindow inherits Window {
         }
 
         // Always alive (its title input must be reachable to save it), hidden
-        // while closed.
+        // once closed.
         folder-page := FolderPage {
-            visible: root.home-enabled && root.folder-open && !root.apps-menu-open;
+            visible: root.home-enabled && root.folder-shown > 0 && !root.apps-menu-open;
+            shown: root.folder-shown;
+            interactive: root.folder-open;
             folder: root.open-folder;
             view: root.apps-view;
             columns: root.home-columns;

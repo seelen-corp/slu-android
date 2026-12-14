@@ -2,21 +2,46 @@ import { Tokens } from "../tokens.slint";
 import { AppsLayout } from "../apps-layout.slint";
 import { AppItem } from "../types.slint";
 
+// Where the icons of a folder's first 9 apps are drawn inside its icon of side
+// `size`: a 3x3 grid, a fraction of the icon that fits inside every shape (a
+// circle included), like the legacy icons wrapped by `icons.rs`. Also where
+// the folder's opening animation starts from (`FolderPage`).
+export global FolderIconLayout {
+    public pure function grid-size(size: length) -> length {
+        return size * 0.7;
+    }
+    public pure function gap(size: length) -> length {
+        return FolderIconLayout.grid-size(size) / 16;
+    }
+    // Side of each app icon.
+    public pure function cell(size: length) -> length {
+        return Math.max(0, (FolderIconLayout.grid-size(size) - 2 * FolderIconLayout.gap(size)) / 3);
+    }
+    // Position of the icon of app `index` (0 to 8) in the folder icon.
+    public pure function app-x(size: length, index: int) -> length {
+        return (size - FolderIconLayout.grid-size(size)) / 2 + Math.mod(index, 3) * (FolderIconLayout.cell(size) + FolderIconLayout.gap(size));
+    }
+    public pure function app-y(size: length, index: int) -> length {
+        return (size - FolderIconLayout.grid-size(size)) / 2 + Math.floor(index / 3) * (FolderIconLayout.cell(size) + FolderIconLayout.gap(size));
+    }
+}
+
 // A folder's icon, drawn like an app icon of its size: the icon shape of
 // Settings as a light surface, with the icons of its first 9 apps in a 3x3
-// grid inside.
+// grid inside (`FolderIconLayout`).
 // The icons of a large folder of Home can be tapped one by one (`app-at`,
 // `pressed-index`).
 export component FolderIcon inherits Rectangle {
     in property <[AppItem]> apps;
     // App whose icon is being pressed (-1: none), for its pressed overlay.
     in property <int> pressed-index: -1;
+    // Only the surface: the folder is open, its apps are drawn by the folder
+    // view (they fly out of here and back).
+    in property <bool> apps-hidden: false;
 
-    // Side of the 3x3 grid: a fraction of the icon that fits inside every shape
-    // (a circle included), like the legacy icons wrapped by `icons.rs`.
-    property <length> grid-size: root.width * 0.7;
-    property <length> gap: root.grid-size / 16;
-    property <length> cell: Math.max(0, (root.grid-size - 2 * root.gap) / 3);
+    property <length> grid-size: FolderIconLayout.grid-size(root.width);
+    property <length> gap: FolderIconLayout.gap(root.width);
+    property <length> cell: FolderIconLayout.cell(root.width);
     property <length> grid-x: (root.width - root.grid-size) / 2;
     property <length> grid-y: (root.height - root.grid-size) / 2;
 
@@ -45,8 +70,8 @@ export component FolderIcon inherits Rectangle {
 
     // Pressed app icon (large folders).
     if root.pressed-index >= 0 && root.pressed-index < 9: Rectangle {
-        x: root.grid-x + Math.mod(root.pressed-index, 3) * (root.cell + root.gap) - root.gap / 2;
-        y: root.grid-y + Math.floor(root.pressed-index / 3) * (root.cell + root.gap) - root.gap / 2;
+        x: FolderIconLayout.app-x(root.width, root.pressed-index) - root.gap / 2;
+        y: FolderIconLayout.app-y(root.width, root.pressed-index) - root.gap / 2;
         width: root.cell + root.gap;
         height: root.cell + root.gap;
         border-radius: Tokens.radius-s;
@@ -54,9 +79,9 @@ export component FolderIcon inherits Rectangle {
     }
 
     for app[index] in root.apps: Image {
-        visible: index < 9;
-        x: root.grid-x + Math.mod(index, 3) * (root.cell + root.gap);
-        y: root.grid-y + Math.floor(index / 3) * (root.cell + root.gap);
+        visible: index < 9 && !root.apps-hidden;
+        x: FolderIconLayout.app-x(root.width, index);
+        y: FolderIconLayout.app-y(root.width, index);
         width: root.cell;
         height: root.cell;
         source: app.icon;

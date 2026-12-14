@@ -60,6 +60,12 @@ export component AppItemBase inherits Rectangle {
     // Moved beyond the tap slop while dragging: releasing drops it (no menu).
     out property <bool> dragged: false;
 
+    // Folders: where their icon is drawn (window coordinates), set by the
+    // visuals. The folder view's opening animation starts there.
+    in property <length> folder-icon-x;
+    in property <length> folder-icon-y;
+    in property <length> folder-icon-size: 0;
+
     callback open-folder();
     // With `folder-apps-clickable`, set by the visuals: index of the folder app
     // whose icon is at a window position, or -1.
@@ -105,6 +111,9 @@ export component AppItemBase inherits Rectangle {
             if index >= 0 {
                 AppActions.launch(root.folder.apps[index]);
             } else {
+                Interaction.folder-origin-x = root.folder-icon-x;
+                Interaction.folder-origin-y = root.folder-icon-y;
+                Interaction.folder-origin-size = root.folder-icon-size;
                 root.open-folder();
             }
         } else if !root.is-picture {

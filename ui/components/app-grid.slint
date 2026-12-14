@@ -6,6 +6,7 @@ import { WallpaperLabel } from "wallpaper-label.slint";
 import { FolderIcon } from "folder-icon.slint";
 import { IconBadge } from "badge.slint";
 import { DropLine, DropLineMetrics } from "drop-line.slint";
+import { Interaction } from "../app-actions.slint";
 
 export global GridMetrics {
     out property <relative-font-size> label-font-size: 0.875rem;
@@ -56,9 +57,16 @@ export component AppGridItem inherits AppItemBase {
     // A large folder of Home (`FolderItem.large`): tapping one of its app
     // icons launches that app.
     in property <bool> large-folder: false;
+    // The icon (with its badge) isn't drawn, the label fades in: the folder
+    // view is animating its opening/closing (its icons fly over it).
+    in property <bool> icon-hidden: false;
+    in property <float> label-opacity: 1;
 
     folder-apps-clickable: root.is-folder && root.large-folder;
     folder-app-at(x, y) => { return folder-icon.app-at(x, y); }
+    folder-icon-x: folder-icon.absolute-position.x;
+    folder-icon-y: folder-icon.absolute-position.y;
+    folder-icon-size: root.icon-size;
 
     Rectangle {
         border-radius: Tokens.radius-s;
@@ -77,6 +85,8 @@ export component AppGridItem inherits AppItemBase {
                 Rectangle {
                     width: root.icon-size;
                     height: root.icon-size;
+                    // Not `visible`: it keeps its place in the layout.
+                    opacity: root.icon-hidden ? 0 : 1;
 
                     if !root.is-folder: Image {
                         source: root.app.icon;
@@ -88,6 +98,7 @@ export component AppGridItem inherits AppItemBase {
                         visible: root.is-folder;
                         apps: root.folder.apps;
                         pressed-index: root.pressed-folder-app;
+                        apps-hidden: root.folder.id == Interaction.opened-folder-id;
                     }
                     IconBadge {
                         count: root.badge-count;
@@ -102,6 +113,7 @@ export component AppGridItem inherits AppItemBase {
                 horizontal-alignment: center;
                 vertical-alignment: top;
                 wrap: AppsLayout.label-lines > 1 ? TextWrap.word-wrap : TextWrap.no-wrap;
+                opacity: root.label-opacity;
             }
         }
     }
@@ -131,6 +143,9 @@ export component AppGrid inherits Rectangle {
     in property <int> cell-columns: root.columns;
     // Space around the cells (between rows it's always `AppsLayout.padding`).
     in property <length> edge: AppsLayout.padding;
+    // The folder view animating (see `AppGridItem.icon-hidden`).
+    in property <bool> icons-hidden: false;
+    in property <float> labels-opacity: 1;
     // Apps reordered by dragging them (long press, then move): `app-moved`.
     // The drag state is shared (two-way) with whoever draws the dragged icon.
     in property <bool> sortable: false;
@@ -205,6 +220,8 @@ export component AppGrid inherits Rectangle {
         draggable: root.sortable;
         carriable: root.carriable;
         content-hidden: root.dragging && root.drag-index == index;
+        icon-hidden: root.icons-hidden;
+        label-opacity: root.labels-opacity;
         drag-started(x, y) => {
             root.drag-app = app;
             root.drag-index = index;

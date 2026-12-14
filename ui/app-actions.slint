@@ -116,4 +116,14 @@ export global Interaction {
     in-out property <length> carry-x;
     in-out property <length> carry-y;
     in-out property <bool> carry-dropped: false;
+
+    // The folder of Home being shown (open, or animating its opening/closing;
+    // -1: none): its icon on Home draws only its surface, as its apps fly out
+    // of it to the folder view and back.
+    in-out property <int> opened-folder-id: -1;
+    // Where the icon of the folder last tapped is drawn (window coordinates):
+    // its opening animation starts there. Size 0: unknown (from the center).
+    in-out property <length> folder-origin-x;
+    in-out property <length> folder-origin-y;
+    in-out property <length> folder-origin-size: 0;
 }

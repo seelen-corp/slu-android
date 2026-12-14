@@ -5,6 +5,7 @@ import { WallpaperLabel } from "wallpaper-label.slint";
 import { FolderIcon } from "folder-icon.slint";
 import { Badge, IconBadge } from "badge.slint";
 import { BadgePosition } from "../types.slint";
+import { Interaction } from "../app-actions.slint";
 
 export global ListMetrics {
     out property <relative-font-size> label-font-size: 1.125rem;
@@ -39,6 +40,16 @@ export component AppListItem inherits AppItemBase {
     in property <bool> show-icon: true;
     // Hides the visuals but keeps the touch alive (the app is being dragged).
     in property <bool> content-hidden: false;
+    // The icon (with its badge) isn't drawn, the label fades in: the folder
+    // view is animating its opening/closing (its icons fly over it).
+    in property <bool> icon-hidden: false;
+    in property <float> label-opacity: 1;
+
+    // The icon, left in the row and vertically centered (no icon in the text
+    // list: the opening starts from the center).
+    folder-icon-x: root.absolute-position.x + ListMetrics.row-padding;
+    folder-icon-y: root.absolute-position.y + (root.height - ListMetrics.icon-size()) / 2;
+    folder-icon-size: root.show-icon ? ListMetrics.icon-size() : 0;
 
     metrics := ListLabelMetrics { }
 
@@ -58,6 +69,7 @@ export component AppListItem inherits AppItemBase {
                 width: ListMetrics.icon-size();
                 height: ListMetrics.icon-size();
                 visible: !root.content-hidden;
+                opacity: root.icon-hidden ? 0 : 1;
 
                 if !root.is-folder: Image {
                     source: root.app.icon;
@@ -66,6 +78,7 @@ export component AppListItem inherits AppItemBase {
                 }
                 if root.is-folder: FolderIcon {
                     apps: root.folder.apps;
+                    apps-hidden: root.folder.id == Interaction.opened-folder-id;
                     width: 100%;
                     height: 100%;
                 }
@@ -95,6 +108,7 @@ export component AppListItem inherits AppItemBase {
                 font-size: ListMetrics.label-font-size;
                 wrap: AppsLayout.label-lines > 1 ? TextWrap.word-wrap : TextWrap.no-wrap;
                 visible: !root.content-hidden;
+                opacity: root.label-opacity;
             }
         }
     }

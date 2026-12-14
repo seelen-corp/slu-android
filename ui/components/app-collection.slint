@@ -28,6 +28,10 @@ export component AppCollection inherits Rectangle {
     in property <bool> sortable: false;
     // The apps can be carried out to Home (`AppItemBase.carriable`).
     in property <bool> carriable: false;
+    // A folder's view animating its opening/closing: the icons aren't drawn
+    // (they fly over the view) and the labels fade in.
+    in property <bool> icons-hidden: false;
+    in property <float> labels-opacity: 1;
     // Height of all the apps (with their padding), scrolled or not.
     out property <length> content-height: root.grouped ? root.groups-height
         : root.view == AppsView.grid
@@ -172,6 +176,8 @@ export component AppCollection inherits Rectangle {
                 draggable: root.sortable;
                 carriable: root.carriable;
                 content-hidden: root.dragging && root.drag-index == index;
+                icon-hidden: root.icons-hidden;
+                label-opacity: root.labels-opacity;
                 drag-started(x, y) => { root.start-drag(app, index, x, y); }
                 drag-confirmed => { root.drag-confirmed = true; }
                 drag-cancelled => { root.dragging = false; }
@@ -213,6 +219,8 @@ export component AppCollection inherits Rectangle {
             cell-columns: root.cell-columns;
             sortable: root.sortable;
             carriable: root.carriable;
+            icons-hidden: root.icons-hidden;
+            labels-opacity: root.labels-opacity;
             dragging <=> root.dragging;
             drag-app <=> root.drag-app;
             drag-index <=> root.drag-index;
