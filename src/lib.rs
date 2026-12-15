@@ -1037,17 +1037,35 @@ fn indexed_style(window: &MainWindow, config: &config::Config) -> (Option<u32>, 
     (size, config.icon_style())
 }
 
+/// What `reindex` does about launchable apps that aren't on Home yet.
+#[derive(Clone)]
+enum NewApps {
+    /// Add nothing new to Home (an app was updated or removed, or only the icon
+    /// style changed).
+    Ignore,
+    /// A package was just installed (a live `PACKAGE_ADDED`): add its launcher
+    /// entries to Home.
+    Installed(String),
+    /// Add every launchable app the launcher didn't already know about to Home.
+    /// Used when (re)entering Home, so apps installed while the launcher was in
+    /// the background — its process often killed there, missing the broadcast —
+    /// still land on the grid.
+    Reconcile,
+}
+
 /// Re-reads the installed apps and re-renders their icons off the UI thread,
 /// then swaps them into `ALL_APPS` and refreshes the window. Never blocks the
 /// event loop: the launcher keeps running (and keeps showing whatever apps it
 /// already had) while the slow PackageManager query and icon rendering happen
 /// on a worker thread. The newest call wins (`REINDEX_GENERATION`).
 ///
+/// `new_apps` says which freshly queried apps to put on Home (`add_new_app`).
+///
 /// On the first run it also seeds Home from the freshly queried apps, and
 /// drops Home entries of apps that are no longer installed once the real list
 /// is in (the sanitization step is `refresh` + `drop_uninstalled` on the next
 /// edit; stale entries are simply skipped until then).
-fn reindex(window: &MainWindow) {
+fn reindex(window: &MainWindow, new_apps: NewApps) {
     let config = match config::load() {
         Ok(config) => config,
         Err(err) => {
@@ -1057,6 +1075,21 @@ fn reindex(window: &MainWindow) {
     };
     let first_run = !config.home_seeded;
     let (size, style) = indexed_style(window, &config);
+    let prev_style = INDEXED_STYLE.get();
+    // What the launcher currently shows (package, activity, title), to tell
+    // which apps are new and to skip the work when nothing changed. Plain
+    // strings, so it can cross to the worker thread.
+    let known: Vec<(String, String, String)> = ALL_APPS.with_borrow(|apps| {
+        apps.iter()
+            .map(|app| {
+                (
+                    app.package_name.to_string(),
+                    app.activity_name.to_string(),
+                    app.title.to_string(),
+                )
+            })
+            .collect()
+    });
     let generation = REINDEX_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let weak = window.as_weak();
     std::thread::spawn(move || {
@@ -1067,6 +1100,48 @@ fn reindex(window: &MainWindow) {
         // Nothing to apply (e.g. the query failed and there was no cache): keep
         // whatever is on screen rather than blanking it out.
         if infos.is_empty() {
+            return;
+        }
+        let is_known = |app: &apps::AppInfo| {
+            known.iter().any(|(package, activity, _)| {
+                package == &app.package_name && activity == &app.activity_name
+            })
+        };
+        // Apps to put on Home (added there by `apply_index`). A reconcile adds
+        // every app the launcher didn't already know about, but never on the
+        // first run (the seed lays Home out) or without a baseline to compare
+        // against (every app would look new).
+        let to_add: Vec<AppRef> = match &new_apps {
+            NewApps::Ignore => Vec::new(),
+            NewApps::Installed(package) => infos
+                .iter()
+                .filter(|app| &app.package_name == package)
+                .map(|app| AppRef::new(&app.package_name, &app.activity_name))
+                .collect(),
+            NewApps::Reconcile if first_run || known.is_empty() => Vec::new(),
+            NewApps::Reconcile => infos
+                .iter()
+                .filter(|app| !is_known(app))
+                .map(|app| AppRef::new(&app.package_name, &app.activity_name))
+                .collect(),
+        };
+        // A reconcile runs on every return to Home, so when there is nothing to
+        // add, the same apps (package, activity and title) are installed and the
+        // icon style is unchanged, it skips re-rendering every icon and
+        // rebuilding the window. A real package change (`Installed`/`Ignore`)
+        // always goes through: the app's icon may have changed.
+        if matches!(new_apps, NewApps::Reconcile)
+            && to_add.is_empty()
+            && prev_style == Some((size, style))
+            && infos.len() == known.len()
+            && infos.iter().all(|app| {
+                known.iter().any(|(package, activity, title)| {
+                    package == &app.package_name
+                        && activity == &app.activity_name
+                        && title == &app.title
+                })
+            })
+        {
             return;
         }
         apps::save_cache(&infos);
@@ -1087,7 +1162,15 @@ fn reindex(window: &MainWindow) {
             })
             .collect();
         weak.upgrade_in_event_loop(move |window| {
-            apply_index(&window, generation, infos, icons, seed, (size, style));
+            apply_index(
+                &window,
+                generation,
+                infos,
+                icons,
+                seed,
+                to_add,
+                (size, style),
+            );
         })
         .ok();
     });
@@ -1100,6 +1183,7 @@ fn apply_index(
     infos: Vec<apps::AppInfo>,
     icons: Vec<Option<SharedPixelBuffer<Rgba8Pixel>>>,
     seed: Option<config::HomeSeed>,
+    to_add: Vec<AppRef>,
     style: (Option<u32>, config::IconStyle),
 ) {
     // A newer index has been requested since: its result supersedes this one.
@@ -1117,6 +1201,16 @@ fn apply_index(
             Ok(_) => {}
             Err(err) => log::error!("failed to seed Home: {err}"),
         }
+    }
+    // Newly installed apps go on Home (`add_new_app` applies the user's
+    // preference and skips any already there).
+    if !to_add.is_empty() {
+        let result = config::update(|config| {
+            for app in &to_add {
+                config.add_new_app(app.clone());
+            }
+        });
+        log_error("add new apps to home", result.map(|_| ()));
     }
     let config = match config::load() {
         Ok(config) => config,
@@ -1172,28 +1266,6 @@ fn apply_badges(window: &MainWindow) {
     // doesn't show the folder's own badge: it's left as it is (a title being
     // edited too).
     update_apps(&window.get_open_folder().apps);
-}
-
-/// A package was just installed: puts its launcher entries on Home, if the
-/// user wants it (`Config::add_new_app`). The caller refreshes the window.
-fn add_new_app_to_home(package: &str) -> Result<()> {
-    if !config::load()?.adds_new_apps() {
-        return Ok(());
-    }
-    let new_apps: Vec<AppRef> = apps::get_installed_apps()?
-        .into_iter()
-        .filter(|app| app.package_name == package)
-        .map(|app| AppRef::new(&app.package_name, &app.activity_name))
-        .collect();
-    if new_apps.is_empty() {
-        return Ok(());
-    }
-    config::update(|config| {
-        for app in new_apps {
-            config.add_new_app(app);
-        }
-    })?;
-    Ok(())
 }
 
 /// Applies a Home edit to the config and shows the result.
@@ -1450,15 +1522,14 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
     *on_resume.borrow_mut() = Some(Box::new(move || {
         weak.upgrade_in_event_loop(|window| {
             log_error("refresh on resume", refresh(&window));
-            // Installs and removals are caught live by the package receiver
-            // while the launcher runs; a resume only has to re-index when the
-            // icon size or shape was changed in Settings (another process), as
-            // that needs the icons rendered again.
-            let restyle = config::load()
-                .is_ok_and(|config| INDEXED_STYLE.get() != Some(indexed_style(&window, &config)));
-            if restyle {
-                reindex(&window);
-            }
+            // Re-index on every return to Home: installs, updates and removals
+            // often happen while the launcher is in the background, where its
+            // process is frequently killed and so misses the package receiver's
+            // live broadcast. `reindex` keeps the current apps on screen while
+            // it re-queries off the UI thread, puts newly installed apps on
+            // Home, and returns early when nothing changed (and the icon style
+            // is the same), so a plain return to Home stays cheap.
+            reindex(&window, NewApps::Reconcile);
             window.invoke_show_home();
         })
         .ok();
@@ -1505,7 +1576,7 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
                     // index the apps once, off the UI thread, rendering their
                     // icons at the right size.
                     if !INITIAL_INDEX_DONE.replace(true) {
-                        reindex(&window);
+                        reindex(&window, NewApps::Reconcile);
                     }
                     pace_animation_frames(window.window());
                 }
@@ -1537,7 +1608,7 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
             if let Some(window) = weak.upgrade()
                 && !INITIAL_INDEX_DONE.replace(true)
             {
-                reindex(&window);
+                reindex(&window, NewApps::Reconcile);
             }
         })
         .ok();
@@ -1832,17 +1903,16 @@ fn run_home(locale: &str, on_resume: &ResumeHook) -> Result<()> {
 
     let weak = window.as_weak();
     apps::subscribe(move |change| {
-        let installed = match change {
-            apps::PackageChange::Installed(package) => Some(package.clone()),
-            apps::PackageChange::Other => None,
+        // A new install puts the app on Home; an update or removal just refreshes
+        // the apps (and their icons).
+        let new_apps = match change {
+            apps::PackageChange::Installed(package) => NewApps::Installed(package.clone()),
+            apps::PackageChange::Other => NewApps::Ignore,
         };
         weak.upgrade_in_event_loop(move |window| {
-            if let Some(package) = installed {
-                log_error("add new app to home", add_new_app_to_home(&package));
-            }
             // Re-reads the apps and re-renders their icons off the UI thread,
             // then refreshes; the stale list stays on screen meanwhile.
-            reindex(&window);
+            reindex(&window, new_apps);
         })
         .ok();
     });
