@@ -293,6 +293,8 @@ export component SettingsWindow inherits Window {
     in property <IconShape> icon-shape: IconShape.system;
     in property <int> icon-corner-radius: 25;
     in property <LegacyIcons> legacy-icons: LegacyIcons.wrap;
+    // The current icon shape rendered by Rust, for the icon-shape preview.
+    in property <image> preview-icon-shape;
     in property <int> home-columns: 4;
     // Item size of the current view.
     in property <int> item-size: 80;
@@ -348,7 +350,11 @@ export component SettingsWindow inherits Window {
         icon-shape: root.icon-shape;
         icon-corner-radius: root.icon-corner-radius;
         legacy-icons: root.legacy-icons;
+        preview-icon-shape: root.preview-icon-shape;
         home-columns: root.home-columns;
+        // The settings window fills the device screen, so its own size gives the
+        // device aspect ratio for the animation preview.
+        device-aspect: root.width / root.height;
         item-size: root.item-size;
         apps-padding: root.apps-padding;
         label-lines: root.label-lines;

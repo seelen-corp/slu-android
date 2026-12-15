@@ -1,5 +1,14 @@
 import { Tokens } from "../tokens.slint";
 
+// Optional hue of a `SkeletonBox` (`Tokens.skeleton-tint-*`): used only by the
+// animation preview to tell its pages apart. `none` is the normal skeleton.
+export enum SkeletonTint {
+    none,
+    red,
+    green,
+    blue,
+}
+
 // Generic loading placeholder, shown where an app icon, folder, image or widget
 // will be while it is still being prepared (the apps are being indexed, a
 // widget's first frame hasn't arrived yet...). A near-invisible translucent box
@@ -10,20 +19,28 @@ import { Tokens } from "../tokens.slint";
 export component SkeletonBox inherits Rectangle {
     // Corner radius: generic, roughly matching an icon's soft corners.
     in property <length> radius: Tokens.radius-l;
+    // A faint hue to tell boxes apart (animation preview); `none` otherwise.
+    in property <SkeletonTint> tint: SkeletonTint.none;
+    // Breathing loading pulse. Off for static placeholders (e.g. the animation
+    // preview, where the pulse would fight the page transition being shown).
+    in property <bool> pulse: true;
 
     border-radius: root.radius;
-    background: Tokens.skeleton-color;
+    background: root.tint == SkeletonTint.red ? Tokens.skeleton-tint-red-color
+        : root.tint == SkeletonTint.green ? Tokens.skeleton-tint-green-color
+        : root.tint == SkeletonTint.blue ? Tokens.skeleton-tint-blue-color
+        : Tokens.skeleton-color;
     border-width: 1px;
     border-color: Tokens.skeleton-border-color;
 
     // Breathing pulse between full and half opacity (loading feedback).
     property <bool> dim: false;
-    opacity: root.dim ? 0.5 : 1;
+    opacity: root.pulse && root.dim ? 0.5 : 1;
     animate opacity { duration: 800ms; easing: ease-in-out; }
 
     Timer {
         interval: 800ms;
-        running: true;
+        running: root.pulse;
         triggered => { root.dim = !root.dim; }
     }
 }

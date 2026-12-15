@@ -6,6 +6,9 @@ import { Button, ButtonSkin } from "../components/button.slint";
 import { Select } from "../components/select.slint";
 import { Slider } from "../components/slider.slint";
 import { Switch } from "../components/switch.slint";
+import { Icon } from "../components/icon.slint";
+import { SkeletonBox, SkeletonTint } from "../components/skeleton.slint";
+import { PageTransition } from "../page-transition.slint";
 
 // A setting: label on the left, its control (the child) on the right.
 component SettingRow inherits HorizontalLayout {
@@ -80,7 +83,7 @@ component SettingsSection inherits VerticalLayout {
 
     spacing: Tokens.spacing-xs;
 
-    Text {
+    if root.title != "": Text {
         text: root.title;
         font-size: 1.125rem;
         font-weight: 700;
@@ -104,6 +107,245 @@ component SettingsSection inherits VerticalLayout {
     }
 }
 
+// A row that opens another screen: label on the left, the current value and a
+// chevron on the right. Used to reach a settings subpage (manifesto: no
+// framing borders, only a pressed overlay and surface tone give it its shape).
+component NavRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+
+    callback clicked();
+
+    // Concentric with the card (radius-m) around its spacing-m padding.
+    border-radius: max(0px, Tokens.radius-m - Tokens.spacing-m);
+    background: touch.pressed ? Tokens.slu-std-ui-pressed-overlay : transparent;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        spacing: Tokens.spacing-xs;
+
+        Text {
+            text: root.label;
+            font-size: 1rem;
+            color: Tokens.slu-std-fg-color;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: root.value;
+            font-size: 1rem;
+            color: Tokens.slu-std-fg-secondary-color;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Icon {
+                source: @image-url("../icons/IoChevronForwardOutline.svg");
+                size: 1.125rem;
+                tint: Tokens.slu-std-fg-muted-color;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// One sample icon of the icon-shape preview, drawn like the launcher draws app
+// icons (`icons.rs`): a full-bleed surface in the chosen shape with a glyph on
+// top. `shape` is the shape mask rendered by Rust (white, tinted here), so the
+// preview matches the real geometry exactly, corner radius included.
+//
+// - Modern (adaptive) icons fill the shape: an accent surface (`slu-std-ui`)
+//   with a light glyph.
+// - Old-style icons are either wrapped like adaptive ones (a light surface in
+//   the shape, accent glyph) or kept as they are (the glyph alone, no shape),
+//   following Settings > Old-style icons.
+component PreviewIcon inherits VerticalLayout {
+    in property <image> shape;
+    in property <image> glyph;
+    in property <string> caption;
+    // This tile shows an old-style icon (otherwise a modern one).
+    in property <bool> legacy: false;
+    // Only read when `legacy`.
+    in property <LegacyIcons> legacy-mode: LegacyIcons.wrap;
+    in property <length> side: 84px;
+
+    // Old-style "keep as they are": drawn without the shape surface.
+    property <bool> show-surface: !root.legacy || root.legacy-mode == LegacyIcons.wrap;
+    property <color> surface-color: root.legacy ? Tokens.slu-std-bg-light-color : Tokens.slu-std-ui-color;
+    property <color> glyph-color: root.legacy ? Tokens.slu-std-ui-color : Tokens.slu-std-ui-fg-color;
+    property <length> glyph-size: root.legacy
+        ? (root.legacy-mode == LegacyIcons.wrap ? root.side * 0.46 : root.side * 0.62)
+        : root.side * 0.52;
+
+    spacing: Tokens.spacing-xs;
+
+    HorizontalLayout {
+        alignment: center;
+
+        Rectangle {
+            width: root.side;
+            height: root.side;
+
+            if root.show-surface: Image {
+                width: 100%;
+                height: 100%;
+                source: root.shape;
+                colorize: root.surface-color;
+            }
+
+            VerticalLayout {
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+
+                    Icon {
+                        source: root.glyph;
+                        size: root.glyph-size;
+                        tint: root.glyph-color;
+                    }
+                }
+            }
+        }
+    }
+
+    Text {
+        text: root.caption;
+        font-size: 0.875rem;
+        color: Tokens.slu-std-fg-secondary-color;
+        horizontal-alignment: center;
+    }
+}
+
+// One page of the animation preview: a large skeleton box (the page, tinted so
+// the pages are told apart while animating) holding a grid of small skeleton
+// boxes (its items), like a Home grid page being prepared.
+component PagePreview inherits SkeletonBox {
+    radius: Tokens.radius-l;
+    // Static: the page transition is the motion being shown; a loading pulse
+    // on top of it would only fight it.
+    pulse: false;
+    // Columns of item boxes, matching the Home grid.
+    in property <int> columns: 4;
+
+    property <length> pad: Tokens.spacing-s;
+    property <length> gap: Tokens.spacing-s;
+    // Square item side from the page width (so items read as app icons), and as
+    // many whole rows as fit the page height.
+    property <length> side: (self.width - 2 * root.pad - (root.columns - 1) * root.gap) / root.columns;
+    property <int> rows: Math.max(1, Math.floor((self.height - 2 * root.pad + root.gap) / (root.side + root.gap)));
+
+    // Manual grid (not a layout) so every item stays exactly square.
+    for i in root.rows * root.columns: SkeletonBox {
+        property <int> grid-col: Math.mod(i, root.columns);
+        property <int> grid-row: Math.floor(i / root.columns);
+        x: root.pad + self.grid-col * (root.side + root.gap);
+        y: root.pad + self.grid-row * (root.side + root.gap);
+        width: root.side;
+        height: root.side;
+        radius: Tokens.radius-m;
+        pulse: false;
+    }
+}
+
+// Preview of Settings > Animations > Home pages: two tinted pages (and a third)
+// that keep changing from one to the next with the chosen animation
+// (`PageTransition`, the same code the Home grid uses), so the motion is shown
+// live. Each page is drawn with the transform of its offset from the shown
+// position, around the page's own origin, exactly as Home draws its entries.
+component AnimationPreview inherits Rectangle {
+    in property <PageAnimation> animation;
+    // Device screen aspect ratio (width / height), so the preview page matches
+    // the real device's proportions.
+    in property <float> device-aspect: 0.5;
+    // Item columns, matching the Home grid.
+    in property <int> columns: 4;
+
+    // Page A red, B green, C blue (`SkeletonBox.tint`).
+    property <[{tint: SkeletonTint}]> pages: [
+        { tint: SkeletonTint.red },
+        { tint: SkeletonTint.green },
+        { tint: SkeletonTint.blue },
+    ];
+    property <int> count: 3;
+    // Page being moved to, and the direction (it bounces between the ends).
+    property <int> target: 0;
+    property <int> step: 1;
+    // Shown position, between page indices; animated with the chosen animation.
+    property <float> position: 0;
+    animate position {
+        duration: PageTransition.duration(root.animation);
+        easing: ease-in-out;
+    }
+
+    // The page is sized to the device's aspect ratio, fitted inside the available
+    // width and a sensible maximum height, and centered.
+    property <length> max-page-height: 360px;
+    property <length> page-width: Math.min(root.width, root.max-page-height * root.device-aspect);
+    property <length> page-height: root.page-width / root.device-aspect;
+
+    height: root.page-height;
+
+    // Viewport the size of one page, centered; pages slide within it.
+    Rectangle {
+        width: root.page-width;
+        height: root.page-height;
+        x: (root.width - self.width) / 2;
+        clip: true;
+
+        for page[idx] in root.pages: Rectangle {
+            // Offset from the shown position: 0 on screen, ±1 just off it.
+            property <float> d: idx - root.position;
+            // Only the pages in view are drawn (others are off-screen anyway).
+            visible: Math.abs(self.d) < 1.001;
+            width: parent.width;
+            height: parent.height;
+            x: PageTransition.x(root.animation, self.d, 0px, parent.width);
+            y: 0;
+            transform-scale-x: PageTransition.scale-x(root.animation, self.d, 0px, self.width, parent.width);
+            transform-scale-y: PageTransition.scale-y(root.animation, self.d);
+            transform-rotation: PageTransition.rotation(root.animation, self.d);
+            transform-origin: {
+                x: PageTransition.origin-x(root.animation, self.d, 0px, parent.width),
+                y: PageTransition.origin-y(root.animation, 0px, parent.height),
+            };
+            opacity: PageTransition.opacity(root.animation, self.d);
+
+            PagePreview {
+                width: 100%;
+                height: 100%;
+                tint: page.tint;
+                columns: root.columns;
+            }
+        }
+    }
+
+    // Steps to the next page once the current change has settled (plus a short
+    // pause), bouncing between the first and the last.
+    Timer {
+        interval: PageTransition.duration(root.animation) + 1000ms;
+        running: true;
+        triggered => {
+            if (root.target + root.step > root.count - 1 || root.target + root.step < 0) {
+                root.step = 0 - root.step;
+            }
+            root.target += root.step;
+            root.position = root.target;
+        }
+    }
+}
+
 export component ConfigPage inherits Rectangle {
     in property <length> top-inset: 0px;
     in property <length> bottom-inset: 0px;
@@ -119,7 +361,13 @@ export component ConfigPage inherits Rectangle {
     // Percent of the icon side (`ICON_CORNER_RADIUS_RANGE` in config.rs).
     in property <int> icon-corner-radius: 25;
     in property <LegacyIcons> legacy-icons: LegacyIcons.wrap;
+    // The current icon shape rendered by Rust (white mask, tinted here), shown
+    // in the icon-shape preview. Re-rendered whenever the shape or its corner
+    // radius changes, so the preview updates immediately.
+    in property <image> preview-icon-shape;
     in property <int> home-columns: 4;
+    // Device screen aspect ratio (width / height), for the animation preview.
+    in property <float> device-aspect: 0.5;
     // Logical px. The item size is the one of the current view.
     in property <int> item-size: 80;
     in property <int> apps-padding: 8;
@@ -159,6 +407,11 @@ export component ConfigPage inherits Rectangle {
     callback watch-rewarded-ad();
     callback open-ad-privacy-options();
 
+    // The subpages shown over the settings list.
+    private property <bool> icon-shape-open: false;
+    private property <bool> animation-open: false;
+    private property <bool> any-subpage: root.icon-shape-open || root.animation-open;
+
     // Choices of Settings > Grid columns.
     property <[int]> column-choices: [3, 4, 5, 6];
     // Choices of Settings > Icon shape, in the order of its options.
@@ -195,368 +448,574 @@ export component ConfigPage inherits Rectangle {
     property <bool> has-home: root.launcher-screens == LauncherScreens.home-and-apps-menu;
     // The text list shows no icons.
     property <bool> has-icons: root.apps-view != AppsView.text-list;
+    // Current icon shape as its translated name (shown in the nav row).
+    property <string> icon-shape-label: root.icon-shape == IconShape.circle ? I18n.t("settings.icon_shape_circle")
+        : root.icon-shape == IconShape.squircle ? I18n.t("settings.icon_shape_squircle")
+        : root.icon-shape == IconShape.teardrop ? I18n.t("settings.icon_shape_teardrop")
+        : root.icon-shape == IconShape.rounded-square ? I18n.t("settings.icon_shape_rounded_square")
+        : I18n.t("settings.icon_shape_system");
+    // Current Home-pages animation as its translated name (shown in the nav row).
+    property <string> page-animation-label: root.page-animation == PageAnimation.fade ? I18n.t("settings.animation_fade")
+        : root.page-animation == PageAnimation.zoom ? I18n.t("settings.animation_zoom")
+        : root.page-animation == PageAnimation.cards ? I18n.t("settings.animation_cards")
+        : root.page-animation == PageAnimation.flip ? I18n.t("settings.animation_flip")
+        : root.page-animation == PageAnimation.cube ? I18n.t("settings.animation_cube")
+        : root.page-animation == PageAnimation.cube-inside ? I18n.t("settings.animation_cube_inside")
+        : root.page-animation == PageAnimation.rotate ? I18n.t("settings.animation_rotate")
+        : root.page-animation == PageAnimation.none ? I18n.t("settings.animation_none")
+        : I18n.t("settings.animation_slide");
 
     // Sunken backdrop so the section cards (base surface) stand out.
     background: Tokens.slu-std-bg-dark-color;
+    forward-focus: key-handler;
 
-    ScrollView {
-        mouse-drag-pan-enabled: true;
-
-        // Sections follow the setup flow: make it the home app, choose the
-        // screens and how apps are shown, then fine-tune, then the project info.
-        VerticalLayout {
-            padding: Tokens.spacing-m;
-            padding-top: root.top-inset + Tokens.spacing-m;
-            padding-bottom: root.bottom-inset + Tokens.spacing-2xl;
-            // Clear of the system bars; on wide screens (tablets, landscape,
-            // desktop windows) the sections keep a readable width, centered.
-            padding-left: Math.max(root.left-inset + Tokens.spacing-m, (root.width - root.max-content-width) / 2);
-            padding-right: Math.max(root.right-inset + Tokens.spacing-m, (root.width - root.max-content-width) / 2);
-            spacing: Tokens.spacing-2xl;
-            alignment: start;
-
-            Text {
-                text: I18n.t("settings.title");
-                font-size: 1.5rem;
-                font-weight: 600;
-                color: Tokens.slu-std-fg-color;
+    key-handler := FocusScope {
+        // Back returns to the settings list before it closes the window.
+        key-pressed(event) => {
+            if (event.text == Key.Back && root.any-subpage) {
+                root.icon-shape-open = false;
+                root.animation-open = false;
+                return accept;
             }
+            return reject;
+        }
 
-            // 1. Make Seelen the launcher and set the background.
-            SettingsSection {
-                title: I18n.t("settings.section_system");
+        Rectangle {
+            clip: true;
 
-                SettingRow {
-                    label: I18n.t("settings.default_launcher");
+            // The settings list. Steps aside while a subpage is open.
+            list-screen := Rectangle {
+                x: root.any-subpage ? -root.width * 0.2 : 0px;
+                animate x { duration: 200ms; easing: ease-out; }
 
-                    Button {
-                        text: I18n.t("settings.change");
-                        clicked => { root.open-default-launcher-settings(); }
-                    }
-                }
+                ScrollView {
+                    mouse-drag-pan-enabled: true;
 
-                SettingRow {
-                    label: I18n.t("settings.wallpaper");
+                    // Sections follow the setup flow: make it the home app, choose the
+                    // screens and how apps are shown, then fine-tune, then the project info.
+                    VerticalLayout {
+                        padding: Tokens.spacing-m;
+                        padding-top: root.top-inset + Tokens.spacing-m;
+                        padding-bottom: root.bottom-inset + Tokens.spacing-2xl;
+                        // Clear of the system bars; on wide screens (tablets, landscape,
+                        // desktop windows) the sections keep a readable width, centered.
+                        padding-left: Math.max(root.left-inset + Tokens.spacing-m, (root.width - root.max-content-width) / 2);
+                        padding-right: Math.max(root.right-inset + Tokens.spacing-m, (root.width - root.max-content-width) / 2);
+                        spacing: Tokens.spacing-2xl;
+                        alignment: start;
 
-                    Button {
-                        text: I18n.t("settings.change");
-                        clicked => { root.open-wallpaper-picker(); }
-                    }
-                }
-            }
+                        Text {
+                            text: I18n.t("settings.title");
+                            font-size: 1.5rem;
+                            font-weight: 600;
+                            color: Tokens.slu-std-fg-color;
+                        }
 
-            // 2. Which screens exist and how the apps are laid out.
-            SettingsSection {
-                title: I18n.t("settings.section_layout");
+                        // 1. Make Seelen the launcher and set the background.
+                        SettingsSection {
+                            title: I18n.t("settings.section_system");
 
-                SettingRow {
-                    label: I18n.t("settings.launcher_screens");
+                            SettingRow {
+                                label: I18n.t("settings.default_launcher");
 
-                    // Same order as the `LauncherScreens` enum.
-                    Select {
-                        options: [
-                            I18n.t("settings.launcher_screens_apps_menu"),
-                            I18n.t("settings.launcher_screens_home_and_apps_menu"),
-                        ];
-                        current-index: root.launcher-screens == LauncherScreens.apps-menu ? 0 : 1;
-                        selected(index) => {
-                            root.launcher-screens-changed(index == 0 ? LauncherScreens.apps-menu : LauncherScreens.home-and-apps-menu);
+                                Button {
+                                    text: I18n.t("settings.change");
+                                    clicked => { root.open-default-launcher-settings(); }
+                                }
+                            }
+
+                            SettingRow {
+                                label: I18n.t("settings.wallpaper");
+
+                                Button {
+                                    text: I18n.t("settings.change");
+                                    clicked => { root.open-wallpaper-picker(); }
+                                }
+                            }
+                        }
+
+                        // 2. Which screens exist and how the apps are laid out.
+                        SettingsSection {
+                            title: I18n.t("settings.section_layout");
+
+                            SettingRow {
+                                label: I18n.t("settings.launcher_screens");
+
+                                // Same order as the `LauncherScreens` enum.
+                                Select {
+                                    options: [
+                                        I18n.t("settings.launcher_screens_apps_menu"),
+                                        I18n.t("settings.launcher_screens_home_and_apps_menu"),
+                                    ];
+                                    current-index: root.launcher-screens == LauncherScreens.apps-menu ? 0 : 1;
+                                    selected(index) => {
+                                        root.launcher-screens-changed(index == 0 ? LauncherScreens.apps-menu : LauncherScreens.home-and-apps-menu);
+                                    }
+                                }
+                            }
+
+                            SettingRow {
+                                label: I18n.t("settings.apps_view");
+
+                                // Same order as the `AppsView` enum.
+                                Select {
+                                    options: [
+                                        I18n.t("settings.apps_view_list"),
+                                        I18n.t("settings.apps_view_text_list"),
+                                        I18n.t("settings.apps_view_grid"),
+                                    ];
+                                    current-index: root.apps-view == AppsView.list ? 0 : root.apps-view == AppsView.text-list ? 1 : 2;
+                                    selected(index) => {
+                                        root.apps-view-changed(index == 0 ? AppsView.list : index == 1 ? AppsView.text-list : AppsView.grid);
+                                    }
+                                }
+                            }
+
+                            // Grid view: Home and the Apps Menu.
+                            if root.apps-view == AppsView.grid: SettingRow {
+                                label: I18n.t("settings.grid_columns");
+
+                                Select {
+                                    options: ["3", "4", "5", "6"];
+                                    current-index: Math.max(0, root.home-columns - 3);
+                                    selected(index) => { root.grid-columns-changed(root.column-choices[index]); }
+                                }
+                            }
+
+                            // The Apps Menu (Home has its own order).
+                            SettingRow {
+                                label: I18n.t("settings.group_by_letter");
+
+                                Switch {
+                                    checked: root.group-apps-by-letter;
+                                    toggled(checked) => { root.group-apps-by-letter-changed(checked); }
+                                }
+                            }
+                        }
+
+                        // 3. Home behaviour (only when Home is enabled).
+                        if root.has-home: SettingsSection {
+                            title: I18n.t("settings.section_home");
+
+                            SettingRow {
+                                label: I18n.t("settings.swipe_down");
+
+                                // Same order as the `SwipeDownAction` enum.
+                                Select {
+                                    options: [
+                                        I18n.t("settings.swipe_down_search"),
+                                        I18n.t("settings.swipe_down_notifications"),
+                                    ];
+                                    current-index: root.swipe-down-action == SwipeDownAction.search ? 0 : 1;
+                                    selected(index) => {
+                                        root.swipe-down-action-changed(index == 0 ? SwipeDownAction.search : SwipeDownAction.notifications);
+                                    }
+                                }
+                            }
+
+                            SettingRow {
+                                label: I18n.t("settings.add_new_apps_to_home");
+
+                                Switch {
+                                    checked: root.add-new-apps-to-home;
+                                    toggled(checked) => { root.add-new-apps-to-home-changed(checked); }
+                                }
+                            }
+
+                            SettingRow {
+                                label: I18n.t("settings.badges");
+
+                                // Same order as `badge-position-choices`.
+                                Select {
+                                    options: [
+                                        I18n.t("settings.badges_off"),
+                                        I18n.t("settings.badges_top_left"),
+                                        I18n.t("settings.badges_top_right"),
+                                        I18n.t("settings.badges_bottom_left"),
+                                        I18n.t("settings.badges_bottom_right"),
+                                    ];
+                                    current-index: root.badge-position == BadgePosition.top-left ? 1
+                                        : root.badge-position == BadgePosition.top-right ? 2
+                                        : root.badge-position == BadgePosition.bottom-left ? 3
+                                        : root.badge-position == BadgePosition.bottom-right ? 4
+                                        : 0;
+                                    selected(index) => { root.badge-position-changed(root.badge-position-choices[index]); }
+                                }
+                            }
+
+                            if root.badge-position != BadgePosition.off: VerticalLayout {
+                                spacing: Tokens.spacing-2xs;
+
+                                SettingRow {
+                                    label: I18n.t("settings.notification_access");
+
+                                    Button {
+                                        text: root.notification-access ? I18n.t("settings.change") : I18n.t("settings.allow");
+                                        clicked => { root.open-notification-access(); }
+                                    }
+                                }
+
+                                if !root.notification-access: SettingHint {
+                                    text: I18n.t("settings.notification_access_hint");
+                                }
+                            }
+                        }
+
+                        // 4. Fine-tune how each app looks: size and spacing, name, then icon.
+                        SettingsSection {
+                            title: I18n.t("settings.section_appearance");
+
+                            SliderSetting {
+                                label: I18n.t("settings.item_size");
+                                unit: I18n.t("settings.unit_px");
+                                minimum: root.item-size-min;
+                                maximum: root.item-size-max;
+                                value: root.item-size;
+                                changed(value) => { root.item-size-changed(value); }
+                            }
+
+                            // Range of `APPS_PADDING_RANGE` (config.rs).
+                            SliderSetting {
+                                label: I18n.t("settings.apps_padding");
+                                unit: I18n.t("settings.unit_px");
+                                minimum: 0;
+                                maximum: 60;
+                                value: root.apps-padding;
+                                changed(value) => { root.apps-padding-changed(value); }
+                            }
+
+                            SettingRow {
+                                label: I18n.t("settings.label_lines");
+
+                                // Index = lines - 1.
+                                Select {
+                                    options: [
+                                        I18n.t("settings.label_lines_one"),
+                                        I18n.t("settings.label_lines_two"),
+                                    ];
+                                    current-index: root.label-lines - 1;
+                                    selected(index) => {
+                                        root.label-lines-changed(index + 1);
+                                    }
+                                }
+                            }
+
+                            // Icon shape and its options live in their own subpage,
+                            // with a live preview.
+                            if root.has-icons: NavRow {
+                                label: I18n.t("settings.icon_shape");
+                                value: root.icon-shape-label;
+                                clicked => {
+                                    root.icon-shape-open = true;
+                                    key-handler.focus();
+                                }
+                            }
+                        }
+
+                        // 5. How the launcher's views move (one setting per view).
+                        if root.has-home && root.apps-view == AppsView.grid: SettingsSection {
+                            title: I18n.t("settings.section_animations");
+
+                            // Home-pages animation and its live preview live in
+                            // their own subpage.
+                            NavRow {
+                                label: I18n.t("settings.animation_home_pages");
+                                value: root.page-animation-label;
+                                clicked => {
+                                    root.animation-open = true;
+                                    key-handler.focus();
+                                }
+                            }
+                        }
+
+                        // 6. Project info and support.
+                        SettingsSection {
+                            title: I18n.t("settings.section_about");
+
+                            VerticalLayout {
+                                spacing: Tokens.spacing-2xs;
+
+                                SettingRow {
+                                    label: I18n.t("settings.support");
+
+                                    Button {
+                                        text: root.rewarded-state == RewardedState.loading
+                                            ? I18n.t("settings.support_loading")
+                                            : I18n.t("settings.support_watch_ad");
+                                        icon: @image-url("../icons/IoHeartOutline.svg");
+                                        enabled: root.rewarded-state != RewardedState.loading;
+                                        clicked => { root.watch-rewarded-ad(); }
+                                    }
+                                }
+
+                                SettingHint {
+                                    text: root.rewarded-state == RewardedState.thanks ? I18n.t("settings.support_thanks")
+                                        : root.rewarded-state == RewardedState.failed ? I18n.t("settings.support_failed")
+                                        : I18n.t("settings.support_hint");
+                                }
+                            }
+
+                            SettingRow {
+                                label: I18n.t("settings.github");
+
+                                Button {
+                                    text: I18n.t("settings.open");
+                                    icon: @image-url("../icons/IoLogoGithub.svg");
+                                    clicked => { root.open-url("https://github.com/seelen-corp/slu-android"); }
+                                }
+                            }
+
+                            SettingRow {
+                                label: I18n.t("settings.website");
+
+                                Button {
+                                    text: I18n.t("settings.open");
+                                    icon: @image-url("../icons/IoGlobeOutline.svg");
+                                    clicked => { root.open-url("https://seelen.io"); }
+                                }
+                            }
+
+                            SettingRow {
+                                label: I18n.t("settings.discord");
+
+                                Button {
+                                    text: I18n.t("settings.open");
+                                    icon: @image-url("../icons/IoLogoDiscord.svg");
+                                    clicked => { root.open-url("https://discord.seelen.io"); }
+                                }
+                            }
+
+                            if root.ad-privacy-options: SettingRow {
+                                label: I18n.t("settings.ad_privacy");
+
+                                Button {
+                                    text: I18n.t("settings.change");
+                                    icon: @image-url("../icons/IoShieldCheckmarkOutline.svg");
+                                    clicked => { root.open-ad-privacy-options(); }
+                                }
+                            }
                         }
                     }
                 }
-
-                SettingRow {
-                    label: I18n.t("settings.apps_view");
-
-                    // Same order as the `AppsView` enum.
-                    Select {
-                        options: [
-                            I18n.t("settings.apps_view_list"),
-                            I18n.t("settings.apps_view_text_list"),
-                            I18n.t("settings.apps_view_grid"),
-                        ];
-                        current-index: root.apps-view == AppsView.list ? 0 : root.apps-view == AppsView.text-list ? 1 : 2;
-                        selected(index) => {
-                            root.apps-view-changed(index == 0 ? AppsView.list : index == 1 ? AppsView.text-list : AppsView.grid);
-                        }
-                    }
-                }
-
-                // Grid view: Home and the Apps Menu.
-                if root.apps-view == AppsView.grid: SettingRow {
-                    label: I18n.t("settings.grid_columns");
-
-                    Select {
-                        options: ["3", "4", "5", "6"];
-                        current-index: Math.max(0, root.home-columns - 3);
-                        selected(index) => { root.grid-columns-changed(root.column-choices[index]); }
-                    }
-                }
-
-                // The Apps Menu (Home has its own order).
-                SettingRow {
-                    label: I18n.t("settings.group_by_letter");
-
-                    Switch {
-                        checked: root.group-apps-by-letter;
-                        toggled(checked) => { root.group-apps-by-letter-changed(checked); }
-                    }
-                }
             }
 
-            // 3. Home behaviour (only when Home is enabled).
-            if root.has-home: SettingsSection {
-                title: I18n.t("settings.section_home");
+            // The icon-shape subpage: a live preview on top, the icon options
+            // below. Off-screen (to the right) and clipped away until opened.
+            icon-sub := Rectangle {
+                x: root.icon-shape-open ? 0px : root.width;
+                animate x { duration: 200ms; easing: ease-out; }
+                background: Tokens.slu-std-bg-dark-color;
 
-                SettingRow {
-                    label: I18n.t("settings.swipe_down");
-
-                    // Same order as the `SwipeDownAction` enum.
-                    Select {
-                        options: [
-                            I18n.t("settings.swipe_down_search"),
-                            I18n.t("settings.swipe_down_notifications"),
-                        ];
-                        current-index: root.swipe-down-action == SwipeDownAction.search ? 0 : 1;
-                        selected(index) => {
-                            root.swipe-down-action-changed(index == 0 ? SwipeDownAction.search : SwipeDownAction.notifications);
-                        }
-                    }
-                }
-
-                SettingRow {
-                    label: I18n.t("settings.add_new_apps_to_home");
-
-                    Switch {
-                        checked: root.add-new-apps-to-home;
-                        toggled(checked) => { root.add-new-apps-to-home-changed(checked); }
-                    }
-                }
-
-                SettingRow {
-                    label: I18n.t("settings.badges");
-
-                    // Same order as `badge-position-choices`.
-                    Select {
-                        options: [
-                            I18n.t("settings.badges_off"),
-                            I18n.t("settings.badges_top_left"),
-                            I18n.t("settings.badges_top_right"),
-                            I18n.t("settings.badges_bottom_left"),
-                            I18n.t("settings.badges_bottom_right"),
-                        ];
-                        current-index: root.badge-position == BadgePosition.top-left ? 1
-                            : root.badge-position == BadgePosition.top-right ? 2
-                            : root.badge-position == BadgePosition.bottom-left ? 3
-                            : root.badge-position == BadgePosition.bottom-right ? 4
-                            : 0;
-                        selected(index) => { root.badge-position-changed(root.badge-position-choices[index]); }
-                    }
-                }
-
-                if root.badge-position != BadgePosition.off: VerticalLayout {
-                    spacing: Tokens.spacing-2xs;
-
-                    SettingRow {
-                        label: I18n.t("settings.notification_access");
-
-                        Button {
-                            text: root.notification-access ? I18n.t("settings.change") : I18n.t("settings.allow");
-                            clicked => { root.open-notification-access(); }
-                        }
-                    }
-
-                    if !root.notification-access: SettingHint {
-                        text: I18n.t("settings.notification_access_hint");
-                    }
-                }
-            }
-
-            // 4. Fine-tune how each app looks: size and spacing, name, then icon.
-            SettingsSection {
-                title: I18n.t("settings.section_appearance");
-
-                SliderSetting {
-                    label: I18n.t("settings.item_size");
-                    unit: I18n.t("settings.unit_px");
-                    minimum: root.item-size-min;
-                    maximum: root.item-size-max;
-                    value: root.item-size;
-                    changed(value) => { root.item-size-changed(value); }
-                }
-
-                // Range of `APPS_PADDING_RANGE` (config.rs).
-                SliderSetting {
-                    label: I18n.t("settings.apps_padding");
-                    unit: I18n.t("settings.unit_px");
-                    minimum: 0;
-                    maximum: 60;
-                    value: root.apps-padding;
-                    changed(value) => { root.apps-padding-changed(value); }
-                }
-
-                SettingRow {
-                    label: I18n.t("settings.label_lines");
-
-                    // Index = lines - 1.
-                    Select {
-                        options: [
-                            I18n.t("settings.label_lines_one"),
-                            I18n.t("settings.label_lines_two"),
-                        ];
-                        current-index: root.label-lines - 1;
-                        selected(index) => {
-                            root.label-lines-changed(index + 1);
-                        }
-                    }
-                }
-
-                if root.has-icons: SettingRow {
-                    label: I18n.t("settings.icon_shape");
-
-                    // Same order as `icon-shape-choices`.
-                    Select {
-                        options: [
-                            I18n.t("settings.icon_shape_system"),
-                            I18n.t("settings.icon_shape_circle"),
-                            I18n.t("settings.icon_shape_squircle"),
-                            I18n.t("settings.icon_shape_teardrop"),
-                            I18n.t("settings.icon_shape_rounded_square"),
-                        ];
-                        current-index: root.icon-shape == IconShape.circle ? 1
-                            : root.icon-shape == IconShape.squircle ? 2
-                            : root.icon-shape == IconShape.teardrop ? 3
-                            : root.icon-shape == IconShape.rounded-square ? 4
-                            : 0;
-                        selected(index) => { root.icon-shape-changed(root.icon-shape-choices[index]); }
-                    }
-                }
-
-                if root.has-icons && root.icon-shape == IconShape.rounded-square: SliderSetting {
-                    label: I18n.t("settings.icon_corner_radius");
-                    unit: I18n.t("settings.unit_percent");
-                    minimum: 0;
-                    maximum: 50;
-                    value: root.icon-corner-radius;
-                    changed(value) => { root.icon-corner-radius-changed(value); }
-                }
-
-                if root.has-icons: SettingRow {
-                    label: I18n.t("settings.legacy_icons");
-
-                    // Same order as the `LegacyIcons` enum.
-                    Select {
-                        options: [
-                            I18n.t("settings.legacy_icons_wrap"),
-                            I18n.t("settings.legacy_icons_original"),
-                        ];
-                        current-index: root.legacy-icons == LegacyIcons.wrap ? 0 : 1;
-                        selected(index) => {
-                            root.legacy-icons-changed(index == 0 ? LegacyIcons.wrap : LegacyIcons.original);
-                        }
-                    }
-                }
-            }
-
-            // 5. How the launcher's views move (one setting per view).
-            if root.has-home && root.apps-view == AppsView.grid: SettingsSection {
-                title: I18n.t("settings.section_animations");
-
-                // Pages of the Home grid.
-                SettingRow {
-                    label: I18n.t("settings.animation_home_pages");
-
-                    // Same order as `page-animation-choices`.
-                    Select {
-                        options: [
-                            I18n.t("settings.animation_slide"),
-                            I18n.t("settings.animation_fade"),
-                            I18n.t("settings.animation_zoom"),
-                            I18n.t("settings.animation_cards"),
-                            I18n.t("settings.animation_flip"),
-                            I18n.t("settings.animation_cube"),
-                            I18n.t("settings.animation_cube_inside"),
-                            I18n.t("settings.animation_rotate"),
-                            I18n.t("settings.animation_none"),
-                        ];
-                        current-index: root.page-animation == PageAnimation.fade ? 1
-                            : root.page-animation == PageAnimation.zoom ? 2
-                            : root.page-animation == PageAnimation.cards ? 3
-                            : root.page-animation == PageAnimation.flip ? 4
-                            : root.page-animation == PageAnimation.cube ? 5
-                            : root.page-animation == PageAnimation.cube-inside ? 6
-                            : root.page-animation == PageAnimation.rotate ? 7
-                            : root.page-animation == PageAnimation.none ? 8
-                            : 0;
-                        selected(index) => { root.page-animation-changed(root.page-animation-choices[index]); }
-                    }
-                }
-            }
-
-            // 6. Project info and support.
-            SettingsSection {
-                title: I18n.t("settings.section_about");
+                // Taps never fall through to the list behind it.
+                TouchArea { }
 
                 VerticalLayout {
-                    spacing: Tokens.spacing-2xs;
+                    padding-top: root.top-inset;
 
-                    SettingRow {
-                        label: I18n.t("settings.support");
+                    // Header with a back affordance (manifesto: one action, a
+                    // transparent toolbar button).
+                    HorizontalLayout {
+                        padding: Tokens.spacing-s;
+                        padding-left: Math.max(root.left-inset + Tokens.spacing-s, (root.width - root.max-content-width) / 2);
+                        padding-right: Math.max(root.right-inset + Tokens.spacing-s, (root.width - root.max-content-width) / 2);
+                        spacing: Tokens.spacing-xs;
 
                         Button {
-                            text: root.rewarded-state == RewardedState.loading
-                                ? I18n.t("settings.support_loading")
-                                : I18n.t("settings.support_watch_ad");
-                            icon: @image-url("../icons/IoHeartOutline.svg");
-                            enabled: root.rewarded-state != RewardedState.loading;
-                            clicked => { root.watch-rewarded-ad(); }
+                            icon: @image-url("../icons/IoArrowBackOutline.svg");
+                            icon-only: true;
+                            text: I18n.t("settings.back");
+                            skin: ButtonSkin.transparent;
+                            clicked => { root.icon-shape-open = false; }
+                        }
+
+                        Text {
+                            text: I18n.t("settings.icon_shape");
+                            font-size: 1.25rem;
+                            font-weight: 600;
+                            color: Tokens.slu-std-fg-color;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
                         }
                     }
 
-                    SettingHint {
-                        text: root.rewarded-state == RewardedState.thanks ? I18n.t("settings.support_thanks")
-                            : root.rewarded-state == RewardedState.failed ? I18n.t("settings.support_failed")
-                            : I18n.t("settings.support_hint");
+                    ScrollView {
+                        mouse-drag-pan-enabled: true;
+
+                        VerticalLayout {
+                            padding: Tokens.spacing-m;
+                            padding-bottom: root.bottom-inset + Tokens.spacing-2xl;
+                            padding-left: Math.max(root.left-inset + Tokens.spacing-m, (root.width - root.max-content-width) / 2);
+                            padding-right: Math.max(root.right-inset + Tokens.spacing-m, (root.width - root.max-content-width) / 2);
+                            spacing: Tokens.spacing-xl;
+                            alignment: start;
+
+                            // Preview: a modern and an old-style icon, both in the
+                            // chosen shape, updated as the options below change.
+                            SettingsSection {
+                                HorizontalLayout {
+                                    alignment: space-around;
+                                    spacing: Tokens.spacing-l;
+
+                                    PreviewIcon {
+                                        shape: root.preview-icon-shape;
+                                        glyph: @image-url("../icons/IoColorPaletteOutline.svg");
+                                        caption: I18n.t("settings.icon_preview_modern");
+                                    }
+
+                                    PreviewIcon {
+                                        shape: root.preview-icon-shape;
+                                        glyph: @image-url("../icons/IoImageOutline.svg");
+                                        caption: I18n.t("settings.icon_preview_legacy");
+                                        legacy: true;
+                                        legacy-mode: root.legacy-icons;
+                                    }
+                                }
+                            }
+
+                            // The icon options themselves.
+                            SettingsSection {
+                                // Same order as `icon-shape-choices`.
+                                SettingRow {
+                                    label: I18n.t("settings.icon_shape");
+
+                                    Select {
+                                        options: [
+                                            I18n.t("settings.icon_shape_system"),
+                                            I18n.t("settings.icon_shape_circle"),
+                                            I18n.t("settings.icon_shape_squircle"),
+                                            I18n.t("settings.icon_shape_teardrop"),
+                                            I18n.t("settings.icon_shape_rounded_square"),
+                                        ];
+                                        current-index: root.icon-shape == IconShape.circle ? 1
+                                            : root.icon-shape == IconShape.squircle ? 2
+                                            : root.icon-shape == IconShape.teardrop ? 3
+                                            : root.icon-shape == IconShape.rounded-square ? 4
+                                            : 0;
+                                        selected(index) => { root.icon-shape-changed(root.icon-shape-choices[index]); }
+                                    }
+                                }
+
+                                if root.icon-shape == IconShape.rounded-square: SliderSetting {
+                                    label: I18n.t("settings.icon_corner_radius");
+                                    unit: I18n.t("settings.unit_percent");
+                                    minimum: 0;
+                                    maximum: 50;
+                                    value: root.icon-corner-radius;
+                                    changed(value) => { root.icon-corner-radius-changed(value); }
+                                }
+
+                                // Same order as the `LegacyIcons` enum.
+                                SettingRow {
+                                    label: I18n.t("settings.legacy_icons");
+
+                                    Select {
+                                        options: [
+                                            I18n.t("settings.legacy_icons_wrap"),
+                                            I18n.t("settings.legacy_icons_original"),
+                                        ];
+                                        current-index: root.legacy-icons == LegacyIcons.wrap ? 0 : 1;
+                                        selected(index) => {
+                                            root.legacy-icons-changed(index == 0 ? LegacyIcons.wrap : LegacyIcons.original);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+            }
 
-                SettingRow {
-                    label: I18n.t("settings.github");
+            // The Home-pages animation subpage: a looping live preview on top,
+            // the animation chooser below. Off-screen until opened.
+            animation-sub := Rectangle {
+                x: root.animation-open ? 0px : root.width;
+                animate x { duration: 200ms; easing: ease-out; }
+                background: Tokens.slu-std-bg-dark-color;
 
-                    Button {
-                        text: I18n.t("settings.open");
-                        icon: @image-url("../icons/IoLogoGithub.svg");
-                        clicked => { root.open-url("https://github.com/seelen-corp/slu-android"); }
+                // Taps never fall through to the list behind it.
+                TouchArea { }
+
+                VerticalLayout {
+                    padding-top: root.top-inset;
+
+                    HorizontalLayout {
+                        padding: Tokens.spacing-s;
+                        padding-left: Math.max(root.left-inset + Tokens.spacing-s, (root.width - root.max-content-width) / 2);
+                        padding-right: Math.max(root.right-inset + Tokens.spacing-s, (root.width - root.max-content-width) / 2);
+                        spacing: Tokens.spacing-xs;
+
+                        Button {
+                            icon: @image-url("../icons/IoArrowBackOutline.svg");
+                            icon-only: true;
+                            text: I18n.t("settings.back");
+                            skin: ButtonSkin.transparent;
+                            clicked => { root.animation-open = false; }
+                        }
+
+                        Text {
+                            text: I18n.t("settings.animation_home_pages");
+                            font-size: 1.25rem;
+                            font-weight: 600;
+                            color: Tokens.slu-std-fg-color;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
                     }
-                }
 
-                SettingRow {
-                    label: I18n.t("settings.website");
+                    ScrollView {
+                        mouse-drag-pan-enabled: true;
 
-                    Button {
-                        text: I18n.t("settings.open");
-                        icon: @image-url("../icons/IoGlobeOutline.svg");
-                        clicked => { root.open-url("https://seelen.io"); }
-                    }
-                }
+                        VerticalLayout {
+                            padding: Tokens.spacing-m;
+                            padding-bottom: root.bottom-inset + Tokens.spacing-2xl;
+                            padding-left: Math.max(root.left-inset + Tokens.spacing-m, (root.width - root.max-content-width) / 2);
+                            padding-right: Math.max(root.right-inset + Tokens.spacing-m, (root.width - root.max-content-width) / 2);
+                            spacing: Tokens.spacing-xl;
+                            alignment: start;
 
-                SettingRow {
-                    label: I18n.t("settings.discord");
+                            // Preview: the pages keep changing with the chosen
+                            // animation (only built while the subpage is open, so
+                            // its timer doesn't run in the background).
+                            SettingsSection {
+                                if root.animation-open: AnimationPreview {
+                                    animation: root.page-animation;
+                                    device-aspect: root.device-aspect;
+                                    columns: root.home-columns;
+                                }
+                            }
 
-                    Button {
-                        text: I18n.t("settings.open");
-                        icon: @image-url("../icons/IoLogoDiscord.svg");
-                        clicked => { root.open-url("https://discord.seelen.io"); }
-                    }
-                }
+                            // The animation chooser itself.
+                            SettingsSection {
+                                SettingRow {
+                                    label: I18n.t("settings.animation_home_pages");
 
-                if root.ad-privacy-options: SettingRow {
-                    label: I18n.t("settings.ad_privacy");
-
-                    Button {
-                        text: I18n.t("settings.change");
-                        icon: @image-url("../icons/IoShieldCheckmarkOutline.svg");
-                        clicked => { root.open-ad-privacy-options(); }
+                                    // Same order as `page-animation-choices`.
+                                    Select {
+                                        options: [
+                                            I18n.t("settings.animation_slide"),
+                                            I18n.t("settings.animation_fade"),
+                                            I18n.t("settings.animation_zoom"),
+                                            I18n.t("settings.animation_cards"),
+                                            I18n.t("settings.animation_flip"),
+                                            I18n.t("settings.animation_cube"),
+                                            I18n.t("settings.animation_cube_inside"),
+                                            I18n.t("settings.animation_rotate"),
+                                            I18n.t("settings.animation_none"),
+                                        ];
+                                        current-index: root.page-animation == PageAnimation.fade ? 1
+                                            : root.page-animation == PageAnimation.zoom ? 2
+                                            : root.page-animation == PageAnimation.cards ? 3
+                                            : root.page-animation == PageAnimation.flip ? 4
+                                            : root.page-animation == PageAnimation.cube ? 5
+                                            : root.page-animation == PageAnimation.cube-inside ? 6
+                                            : root.page-animation == PageAnimation.rotate ? 7
+                                            : root.page-animation == PageAnimation.none ? 8
+                                            : 0;
+                                        selected(index) => { root.page-animation-changed(root.page-animation-choices[index]); }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

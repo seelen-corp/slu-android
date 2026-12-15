@@ -65,6 +65,9 @@ settings:
   icon_shape_squircle: Squircle
   icon_shape_teardrop: Teardrop
   icon_shape_rounded_square: Rounded square
+  icon_preview_modern: Adaptive
+  icon_preview_legacy: Old-style
+  back: Back
   icon_corner_radius: Corner radius
   legacy_icons: Old-style icons
   legacy_icons_wrap: Fit into the shape

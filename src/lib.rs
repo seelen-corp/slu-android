@@ -456,6 +456,10 @@ fn picture_image(file: &str) -> slint::Image {
     }
 }
 
+/// Side (physical px) the icon-shape preview is rendered at. Generous, so each
+/// preview tile shows a crisp shape whatever the screen density (`show_settings`).
+const PREVIEW_SHAPE_SIZE: u32 = 256;
+
 /// The icon shape at `size` physical pixels, for the folders.
 fn icon_shape(size: u32, style: config::IconStyle) -> slint::Image {
     if let Some(image) = ICON_SHAPE.with_borrow(|shape| {
@@ -1212,6 +1216,10 @@ fn show_settings(window: &SettingsWindow, config: &config::Config) {
     window.set_icon_shape(config.icon_shape.into());
     window.set_icon_corner_radius(config.icon_corner_radius as i32);
     window.set_legacy_icons(config.legacy_icons.into());
+    // The shape of the icon-shape preview, so it updates on every change. A
+    // fixed, generous size: Slint scales it down to each preview tile, and the
+    // Settings scale factor isn't known yet on the first `show_settings`.
+    window.set_preview_icon_shape(icon_shape(PREVIEW_SHAPE_SIZE, config.icon_style()));
     window.set_home_columns(config.home_columns as i32);
     window.set_item_size(config.item_size(config.apps_view) as i32);
     window.set_apps_padding(config.apps_padding as i32);

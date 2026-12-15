@@ -113,4 +113,13 @@ export global Tokens {
     // Content-derived from the wallpaper hint, so it reads on any wallpaper.
     out property <color> skeleton-color: root.wallpaper-fg-color.with-alpha(0.08);
     out property <color> skeleton-border-color: root.wallpaper-fg-color.with-alpha(0.28);
+
+    // Subtle hues that only tell apart the pages of the animation preview
+    // (`SkeletonBox.tint`): the pages are semi-transparent and overlap while
+    // animating, so a faint tint per page makes the motion easier to read. Low
+    // chroma and translucent, so they stay a tint over any surface and scheme,
+    // not a brand color.
+    out property <color> skeleton-tint-red-color: oklch(62%, 0.13, 25).with-alpha(0.3);
+    out property <color> skeleton-tint-green-color: oklch(70%, 0.13, 150).with-alpha(0.3);
+    out property <color> skeleton-tint-blue-color: oklch(62%, 0.13, 255).with-alpha(0.3);
 }
